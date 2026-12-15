@@ -77,4 +77,11 @@ class Order(
     @Column(name = "cancelled_at")
     var cancelledAt: Instant? = null
         protected set
+
+    /** [OrderAction.CANCEL]을 허용하는 상태에서만 부른다. 재고를 돌려주는 일은 부르는 쪽이 같은 트랜잭션에서 한다. */
+    fun cancel(at: Instant) {
+        check(status.allows(OrderAction.CANCEL)) { "order $id in $status cannot be cancelled" }
+        status = OrderStatus.CANCELLED
+        cancelledAt = at
+    }
 }
