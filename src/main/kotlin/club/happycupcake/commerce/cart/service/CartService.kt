@@ -38,7 +38,7 @@ class CartService(
         val cart = lock(userId)
         val product = productRepository.findById(productId).orElseThrow { ProductNotFoundException() }
         if (quantity > product.maxPerOrder) throw OverMaxPerOrderException(product.maxPerOrder)
-        if (quantity > product.stockQuantity) throw OutOfStockException()
+        if (quantity > product.stockQuantity) throw OutOfStockException(product.name, product.stockQuantity)
 
         val cartId = requireNotNull(cart.id)
         val item = cartItemRepository.findByCartIdAndProductId(cartId, productId)
