@@ -54,7 +54,8 @@ dependencies {
 
 kotlin {
     compilerOptions {
-        freeCompilerArgs.addAll("-Xjsr305=strict")
+        // -Xemit-jvm-type-annotations: List<@Min(1) Long>처럼 타입 인자에 붙인 검증 애너테이션을 바이트코드에 남겨 Bean Validation이 읽게 한다.
+        freeCompilerArgs.addAll("-Xjsr305=strict", "-Xemit-jvm-type-annotations")
     }
 }
 
