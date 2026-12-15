@@ -1,0 +1,18 @@
+spring:
+  docker:
+    compose:
+      lifecycle-management: start-only
+
+  # 엔티티에서 만든 DDL을 build/generated/schema/create.sql에 쓴다. Flyway 마이그레이션을 작성할 때 참고한다.
+  jpa:
+    properties:
+      jakarta.persistence.schema-generation.scripts.action: create
+      jakarta.persistence.schema-generation.scripts.create-target: build/generated/schema/create.sql
+      hibernate.hbm2ddl.schema-generation.script.append: false
+      hibernate.hbm2ddl.delimiter: ';'
+      hibernate.format_sql: true
+
+logging:
+  level:
+    org.hibernate.SQL: debug
+    org.hibernate.orm.jdbc.bind: trace
