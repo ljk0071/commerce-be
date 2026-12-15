@@ -5,6 +5,7 @@ plugins {
     id("org.springframework.boot") version "4.2.0"
     id("io.spring.dependency-management") version "1.1.7"
     id("org.openapi.generator") version "7.27.0"
+    id("com.epages.restdocs-api-spec") version "0.20.2"
 }
 
 group = "club.happy-cupcake"
@@ -35,6 +36,7 @@ dependencies {
     implementation("org.springframework.data:spring-data-envers")
     implementation("org.jetbrains.kotlin:kotlin-reflect")
     implementation("tools.jackson.module:jackson-module-kotlin")
+    implementation("com.scalar.maven:scalar-webmvc:0.13.0")
     runtimeOnly("org.postgresql:postgresql")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
     developmentOnly("org.springframework.boot:spring-boot-docker-compose")
@@ -42,6 +44,9 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testImplementation("org.springframework.boot:spring-boot-starter-security-test")
     testImplementation("org.springframework.boot:spring-boot-testcontainers")
+    testImplementation("org.springframework.boot:spring-boot-starter-restdocs")
+    testImplementation("org.springframework.restdocs:spring-restdocs-mockmvc")
+    testImplementation("com.epages:restdocs-api-spec-mockmvc:0.20.2")
     testImplementation("org.testcontainers:testcontainers-postgresql")
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit5")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
@@ -84,6 +89,36 @@ openApiGenerate {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+}
+
+// REST Docs 테스트가 남긴 스니펫(build/generated-snippets)으로 OpenAPI 문서를 만든다. 앱은 classpath:/docs/openapi3.yaml을 Scalar로 보여 준다.
+val apiSpecDir = layout.buildDirectory.dir("api-spec/docs").get().asFile
+
+openapi3 {
+    setServer("http://localhost:8080")
+    title = "commerce API"
+    description = "테스트를 통과한 요청과 응답으로 만든 문서. 계약 원본은 contract/openapi.yaml이다."
+    version = "v1"
+    format = "yaml"
+    outputDirectory = apiSpecDir.path
+}
+
+// 플러그인은 출력 폴더의 상위 폴더를 만들지 않는다. 태스크는 빌드 스크립트 평가 뒤에 등록된다.
+tasks.matching { it.name == "openapi3" }.configureEach {
+    doFirst { apiSpecDir.mkdirs() }
+}
+
+// 로컬 실행은 마지막으로 만든 문서를 쓴다. 새로 만들려면 ./gradlew openapi3 bootRun
+tasks.bootRun {
+    mustRunAfter("openapi3")
+    classpath(layout.buildDirectory.dir("api-spec"))
+}
+
+tasks.bootJar {
+    dependsOn("openapi3")
+    from(apiSpecDir) {
+        into("BOOT-INF/classes/docs")
+    }
 }
 
 tasks.register<Exec>("migrateGenerated") {

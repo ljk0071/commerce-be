@@ -59,6 +59,14 @@ class ApiErrorResponseTest(@Autowired private val mvc: MockMvcTester) {
     }
 
     @Test
+    fun `api 밖의 경로는 버전을 요구하지 않고 없으면 404 Problem을 준다`() {
+        val result = mvc.get().uri("/docs/no-such-file.yaml").exchange()
+
+        assertThat(result).hasStatus(HttpStatus.NOT_FOUND)
+        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("NOT_FOUND")
+    }
+
+    @Test
     fun `지원하지 않는 HTTP 메서드는 405 UNSUPPORTED_REQUEST다`() {
         val result = mvc.get().uri("/api/v1/auth/signup").with(user("member")).exchange()
 
