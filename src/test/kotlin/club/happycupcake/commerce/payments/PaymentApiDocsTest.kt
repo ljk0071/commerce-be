@@ -8,6 +8,7 @@ import club.happycupcake.commerce.docs.ApiDocs.problemFields
 import club.happycupcake.commerce.docs.ApiDocs.validationProblemFields
 import club.happycupcake.commerce.docs.ApiDocs.xsrfHeader
 import club.happycupcake.commerce.docs.ApiDocsTest
+import club.happycupcake.commerce.orders.OrderCancelApiDocsTest
 import club.happycupcake.commerce.support.FakeTossConfiguration
 import club.happycupcake.commerce.support.SignedIn
 import club.happycupcake.commerce.support.TestUsers
@@ -106,6 +107,16 @@ class PaymentApiDocsTest(
 
         assertThat(confirm(placed.copy(tossOrderId = "bad id!"), "pay_${UUID.randomUUID()}")).hasStatus(HttpStatus.BAD_REQUEST)
             .apply(document("confirmPayment-invalid", confirm("Problem", *validationProblemFields())))
+    }
+
+    @Test
+    fun `cancelOrder - 환불 실패`() {
+        val placed = place()
+        assertThat(confirm(placed, "norefund_${UUID.randomUUID()}")).hasStatus(HttpStatus.OK)
+
+        assertThat(mvc.perform(post("/api/v1/orders/{orderId}/cancel", placed.orderId).signedIn(placed.user)))
+            .hasStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+            .apply(document("cancelOrder-refund-failed", OrderCancelApiDocsTest.cancelOrder("Problem", *problemFields())))
     }
 
     private fun place(): Placed {

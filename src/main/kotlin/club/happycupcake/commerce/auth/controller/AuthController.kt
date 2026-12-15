@@ -1,7 +1,10 @@
 package club.happycupcake.commerce.auth.controller
 
 import club.happycupcake.commerce.auth.controller.dto.request.LoginRequest
+import club.happycupcake.commerce.auth.controller.dto.request.OAuthTokenRequest
 import club.happycupcake.commerce.auth.controller.dto.request.SignupRequest
+import club.happycupcake.commerce.auth.oauth.OAuthLoginCodes
+import club.happycupcake.commerce.auth.service.OAuthCodeInvalidException
 import club.happycupcake.commerce.auth.controller.dto.response.AuthResponse
 import club.happycupcake.commerce.auth.controller.dto.response.UserResponse
 import club.happycupcake.commerce.auth.domain.User
@@ -25,7 +28,7 @@ import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 
 /**
- * 회원가입, 로그인, 내 정보. 로그아웃은 Spring Security `logout`이 처리한다([club.happycupcake.commerce.config.SecurityConfig]).
+ * 회원가입, 로그인, 소셜 로그인 코드 교환, 내 정보. 로그아웃은 Spring Security `logout`이 처리한다([club.happycupcake.commerce.config.SecurityConfig]).
  * 로그인에 성공하면 세션 id와 CSRF 토큰이 바뀌고, 새 `SESSION`, `XSRF-TOKEN` 쿠키가 응답에 실린다([LoginSession]).
  */
 @RestController
@@ -34,6 +37,7 @@ class AuthController(
     private val authService: AuthService,
     private val authenticationManager: AuthenticationManager,
     private val loginSession: LoginSession,
+    private val oauthLoginCodes: OAuthLoginCodes,
 ) {
 
     /** 가입하고 바로 로그인한다. */
@@ -58,6 +62,22 @@ class AuthController(
     ): AuthResponse {
         val principal = logIn(body.email, body.password, request, response)
         return AuthResponse(currentUser(principal).toResponse())
+    }
+
+    /**
+     * 소셜 로그인 1회용 코드로 로그인한다. Next.js 서버가 콜백에서 받은 코드와 쿠키의 `binding`을 보낸다.
+     * 코드를 꺼내면서 지우므로 같은 코드는 한 번만 쓸 수 있다. 처음 로그인한 회원도 200이다.
+     */
+    @PostMapping("/auth/oauth/token")
+    fun exchangeOAuthCode(
+        @Valid @RequestBody body: OAuthTokenRequest,
+        request: HttpServletRequest,
+        response: HttpServletResponse,
+    ): AuthResponse {
+        val user = oauthLoginCodes.redeem(body.code, body.binding)?.let(authService::findUser) ?: throw OAuthCodeInvalidException()
+        val principal = UserPrincipal(id = requireNotNull(user.id), email = user.email, passwordChangedAt = user.passwordChangedAt, passwordHash = null)
+        loginSession.start(UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.authorities), request, response)
+        return AuthResponse(user.toResponse())
     }
 
     @GetMapping("/me")

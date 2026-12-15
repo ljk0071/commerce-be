@@ -25,6 +25,8 @@ import tools.jackson.databind.json.JsonMapper
  * | `slow_`       | 승인은 되지만 읽기 타임아웃보다 늦게 답한다      | `DONE`                    |
  * | `down_`       | 500                                             | 404 `NOT_FOUND_PAYMENT`   |
  * | `blackhole_`  | 500                                             | 500                       |
+ * | `norefund_`   | 200, `DONE`. 취소는 403 `NOT_CANCELABLE_PAYMENT`  | 그 결제                   |
+ * | `precanceled_`| 200, `DONE`. 취소는 400 `ALREADY_CANCELED_PAYMENT` | 그 결제                  |
  * | 그 밖         | 200, `DONE`, 카드                                | 그 결제                   |
  */
 class FakeTossServer : DisposableBean {
@@ -45,6 +47,20 @@ class FakeTossServer : DisposableBean {
         server.executor = Executors.newVirtualThreadPerTaskExecutor()
         server.createContext("/") { exchange -> exchange.use { handle(it) } }
         server.start()
+    }
+
+    /** 토스 쪽에 이미 승인된 결제를 둔다. 응답을 받지 못한 승인을 흉내 낼 때 쓴다. */
+    fun approved(paymentKey: String, orderId: String, amount: Long) {
+        payments[paymentKey] =
+            mapOf(
+                "paymentKey" to paymentKey,
+                "orderId" to orderId,
+                "status" to "DONE",
+                "totalAmount" to amount,
+                "method" to "간편결제",
+                "approvedAt" to OffsetDateTime.now(ZoneOffset.ofHours(9)).withNano(0).toString(),
+                "receipt" to mapOf("url" to "https://dashboard.tosspayments.com/receipt/redirection?transactionId=$paymentKey"),
+            )
     }
 
     fun requestsFor(paymentKey: String): List<Recorded> = requests.filter { paymentKey in it.path || it.body["paymentKey"] == paymentKey }
@@ -98,7 +114,10 @@ class FakeTossServer : DisposableBean {
 
     private fun cancel(exchange: HttpExchange, paymentKey: String) {
         val payment = payments[paymentKey] ?: return respond(exchange, 404, mapOf("code" to "NOT_FOUND_PAYMENT", "message" to "존재하지 않는 결제 정보 입니다."))
-        if (payment["status"] == "CANCELED") {
+        if (paymentKey.startsWith("norefund_")) {
+            return respond(exchange, 403, mapOf("code" to "NOT_CANCELABLE_PAYMENT", "message" to "취소 할 수 없는 결제 입니다."))
+        }
+        if (payment["status"] == "CANCELED" || paymentKey.startsWith("precanceled_")) {
             return respond(exchange, 400, mapOf("code" to "ALREADY_CANCELED_PAYMENT", "message" to "이미 취소된 결제 입니다."))
         }
         val cancelled = payment + ("status" to "CANCELED")

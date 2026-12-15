@@ -14,6 +14,9 @@ import club.happycupcake.commerce.orders.domain.OrderAddress
 import club.happycupcake.commerce.orders.domain.OrderLine
 import club.happycupcake.commerce.orders.domain.OrderRepository
 import club.happycupcake.commerce.orders.domain.OrderStatus
+import club.happycupcake.commerce.payments.domain.PaymentRepository
+import club.happycupcake.commerce.payments.domain.PaymentStatus
+import club.happycupcake.commerce.payments.toss.TossPayments
 import java.security.SecureRandom
 import java.time.Clock
 import java.time.Instant
@@ -26,7 +29,9 @@ import org.springframework.data.domain.Sort
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
-/** 주문 만들기와 조회. 순서와 규칙은 BACKEND_GUIDE "주문 생성과 Idempotency-Key", "재고 예약"을 따른다. */
+/**
+ * 주문 만들기, 조회, 취소. 조회와 취소는 기한이 지난 결제 대기 주문을 먼저 만료한다([OrderExpiry]). 그래서 응답의 결제 대기 주문은 늘 기한 안이다.
+ * 순서와 규칙은 BACKEND_GUIDE "주문 생성과 Idempotency-Key", "재고 예약"을 따른다. */
 @Service
 @Transactional
 class OrderService(
@@ -38,6 +43,10 @@ class OrderService(
     private val responses: OrderResponses,
     private val shipping: ShippingProperties,
     private val properties: OrderProperties,
+    private val paymentRepository: PaymentRepository,
+    private val canceller: OrderCanceller,
+    private val expiry: OrderExpiry,
+    private val toss: TossPayments,
     private val clock: Clock,
 ) {
 
@@ -96,33 +105,42 @@ class OrderService(
 
     /** 최신 주문 먼저(createdAt 내림차순, 같으면 id 내림차순). */
     @Transactional(readOnly = true)
-    fun listOrders(userId: Long, page: Int, size: Int): Page<OrderSummaryResponse> =
-        orderRepository.findAllByUserId(userId, PageRequest.of(page, size, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))))
+    fun listOrders(userId: Long, page: Int, size: Int): Page<OrderSummaryResponse> {
+        expiry.expireOverdue(userId)
+        return orderRepository.findAllByUserId(userId, PageRequest.of(page, size, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))))
             .map(responses::toSummary)
+    }
 
     @Transactional(readOnly = true)
-    fun getOrder(userId: Long, orderId: Long): OrderResponse =
-        responses.toResponse(orderRepository.findByIdAndUserId(orderId, userId) ?: throw OrderNotFoundException())
+    fun getOrder(userId: Long, orderId: Long): OrderResponse {
+        expiry.expireOverdue(userId, orderId)
+        return responses.toResponse(orderRepository.findByIdAndUserId(orderId, userId) ?: throw OrderNotFoundException())
+    }
 
     /**
      * 주문을 취소한다(BACKEND_GUIDE "주문 상태"). 주문 행을 잠그고 처리하므로 같은 주문의 결제, 취소, 만료가 동시에 와도 하나씩 처리된다.
      * 이미 취소한 주문은 그대로 200이고, 배송이 시작된 주문은 409 `ORDER_NOT_CANCELLABLE`이다.
      */
     fun cancelOrder(userId: Long, orderId: Long): OrderResponse {
+        expiry.expireOverdue(userId, orderId)
         val order = orderRepository.findForUpdateByIdAndUserId(orderId, userId) ?: throw OrderNotFoundException()
         if (order.status == OrderStatus.CANCELLED) return responses.toResponse(order)
         if (!order.status.allows(OrderAction.CANCEL)) throw OrderNotCancellableException(order.status)
-        // 결제한 주문은 먼저 토스로 환불해야 한다. 환불은 다음 단계(refund)에서 붙인다. 그때까지 PAID 주문은 생기지 않는다.
-        check(order.status != OrderStatus.PAID) { "refunds are not implemented yet" }
-        cancelAndRelease(order, Instant.now(clock))
+        if (order.status == OrderStatus.PAID) refund(order)
+        canceller.cancelAndRelease(order, Instant.now(clock))
         return responses.toResponse(order)
     }
 
-    /** 잠근 주문을 취소하고 예약한 재고를 돌려준다. 여러 상품은 예약할 때처럼 id 오름차순이다. 취소와 만료가 함께 쓴다. */
-    fun cancelAndRelease(order: Order, at: Instant) {
-        order.cancel(at)
-        order.lines.groupBy { it.productId }.toSortedMap().forEach { (productId, lines) ->
-            productRepository.releaseStock(productId, lines.sumOf { it.quantity })
+    /**
+     * 결제한 주문은 잠근 상태에서 먼저 토스로 전액 환불한다(BACKEND_GUIDE "결제한 주문 취소와 환불"). 이미 취소된 결제도 성공으로 본다.
+     * 환불이 실패하면 500이고 주문은 PAID 그대로다. 환불 없이 취소만 되는 상태를 만들지 않는다.
+     */
+    private fun refund(order: Order) {
+        val payment = paymentRepository.findFirstByOrderIdAndApprovedAtIsNotNull(requireNotNull(order.id))
+            ?: error("paid order ${order.id} has no approved payment")
+        if (payment.status == PaymentStatus.DONE) {
+            if (!toss.cancel(payment.paymentKey, REFUND_REASON)) throw RefundFailedException()
+            payment.refund()
         }
     }
 
@@ -136,6 +154,7 @@ class OrderService(
     }
 
     private companion object {
+        const val REFUND_REASON = "구매자 요청 취소"
         val RANDOM = SecureRandom()
         val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd")
     }
