@@ -12,6 +12,13 @@ spring:
       hibernate.hbm2ddl.delimiter: ';'
       hibernate.format_sql: true
 
+# 로컬은 http로 띄우므로 Secure 쿠키를 끈다. Safari는 http://localhost에 Secure 쿠키를 저장하지 않는다.
+server:
+  servlet:
+    session:
+      cookie:
+        secure: false
+
 logging:
   level:
     org.hibernate.SQL: debug

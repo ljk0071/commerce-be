@@ -36,6 +36,19 @@ spring:
     web:
       pageable:
         serialization-mode: via-dto
+    redis:
+      lettuce:
+        cluster:
+          refresh:
+            adaptive: true
+            period: 30s
+
+  session:
+    timeout: 30m
+    data:
+      redis:
+        namespace: 'commerce:session'
+        repository-type: default
 
   web:
     locale: ko_KR
@@ -45,6 +58,14 @@ spring:
 
 server:
   forward-headers-strategy: framework
+  servlet:
+    session:
+      cookie:
+        name: SESSION
+        http-only: true
+        secure: true
+        same-site: lax
+        path: /
   error:
     whitelabel:
       enabled: false

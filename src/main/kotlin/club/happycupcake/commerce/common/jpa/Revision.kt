@@ -8,13 +8,14 @@ import jakarta.persistence.Id
 import jakarta.persistence.Table
 import java.time.Instant
 import org.hibernate.envers.RevisionEntity
+import org.hibernate.envers.RevisionListener
 import org.hibernate.envers.RevisionNumber
 import org.hibernate.envers.RevisionTimestamp
 
 /** Envers 리비전. 한 트랜잭션에서 바뀐 `@Audited` 엔티티들이 같은 리비전을 공유한다. */
 @Entity
 @Table(name = "revisions")
-@RevisionEntity
+@RevisionEntity(RevisionActorListener::class)
 class Revision {
 
     @Id
@@ -29,9 +30,15 @@ class Revision {
     var revisedAt: Instant? = null
         protected set
 
-    /** 변경한 사용자 id. 로그인이 생기기 전이라 아직 비워 둔다 */
+    /** 변경한 사용자 id. 비로그인 요청이나 배치 작업이면 null */
     @Column(name = "actor_id", updatable = false)
     var actorId: Long? = null
         internal set
 }
 
+/** 새 리비전에 현재 로그인한 사용자 id를 남긴다. */
+class RevisionActorListener : RevisionListener {
+    override fun newRevision(revisionEntity: Any) {
+        (revisionEntity as Revision).actorId = SecurityAuditorAware.currentUserId()
+    }
+}

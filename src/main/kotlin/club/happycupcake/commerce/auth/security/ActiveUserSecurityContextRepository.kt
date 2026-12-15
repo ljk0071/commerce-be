@@ -1,0 +1,70 @@
+package club.happycupcake.commerce.auth.security
+
+import club.happycupcake.commerce.auth.domain.UserRepository
+import jakarta.servlet.http.HttpServletRequest
+import jakarta.servlet.http.HttpServletResponse
+import kotlin.jvm.optionals.getOrNull
+import org.slf4j.LoggerFactory
+import org.springframework.security.core.context.DeferredSecurityContext
+import org.springframework.security.core.context.SecurityContext
+import org.springframework.security.core.context.SecurityContextHolder
+import org.springframework.security.web.context.HttpRequestResponseHolder
+import org.springframework.security.web.context.SecurityContextRepository
+
+/**
+ * 세션에 저장된 인증을 꺼낼 때, 그 회원이 아직 이 세션을 쓸 수 있는지 DB와 대조한다.
+ * 탈퇴했거나(조회되지 않음) 로그인한 뒤 비밀번호가 바뀌었으면([UserPrincipal.passwordChangedAt]이 DB 값과 다름) 세션을 무효화하고 빈 인증을 준다.
+ * 그 요청은 비로그인으로 처리되어 인증이 필요한 API는 401이 된다.
+ *
+ * 다른 기기의 세션을 찾아 지우지 않고 요청마다 확인하는 이유: 사용자별로 세션을 찾으려면 Spring Session의 indexed 저장소가 필요한데,
+ * Redis Cluster에서는 인덱스가 정리되지 않을 수 있다. Django의 session auth hash도 같은 방식이다.
+ *
+ * 확인은 인증 정보를 실제로 꺼낼 때만 한다. 공개 API처럼 꺼내지 않는 요청은 DB를 조회하지 않는다.
+ * 저장은 [delegate]에 그대로 맡긴다.
+ */
+class ActiveUserSecurityContextRepository(
+    private val delegate: SecurityContextRepository,
+    private val userRepository: UserRepository,
+) : SecurityContextRepository {
+
+    private val log = LoggerFactory.getLogger(javaClass)
+    private val securityContextHolderStrategy = SecurityContextHolder.getContextHolderStrategy()
+
+    override fun loadDeferredContext(request: HttpServletRequest): DeferredSecurityContext {
+        val stored = delegate.loadDeferredContext(request)
+        return object : DeferredSecurityContext {
+            private val checked by lazy(LazyThreadSafetyMode.NONE) { check(request, stored) }
+
+            override fun get(): SecurityContext = checked.context
+
+            override fun isGenerated(): Boolean = checked.generated
+        }
+    }
+
+    @Deprecated("SecurityContextRepository.loadContext는 Spring Security에서 deprecated다. loadDeferredContext를 쓴다.")
+    override fun loadContext(requestResponseHolder: HttpRequestResponseHolder): SecurityContext =
+        loadDeferredContext(requestResponseHolder.request).get()
+
+    override fun saveContext(context: SecurityContext, request: HttpServletRequest, response: HttpServletResponse) =
+        delegate.saveContext(context, request, response)
+
+    override fun containsContext(request: HttpServletRequest): Boolean = delegate.containsContext(request)
+
+    private fun check(request: HttpServletRequest, stored: DeferredSecurityContext): Checked {
+        val context = stored.get()
+        val principal = context.authentication?.principal as? UserPrincipal ?: return Checked(context, stored.isGenerated)
+        if (isActive(principal)) {
+            return Checked(context, stored.isGenerated)
+        }
+        log.debug("회원 {}의 세션을 끝낸다. 탈퇴했거나 로그인 뒤 비밀번호가 바뀌었다.", principal.id)
+        request.getSession(false)?.invalidate()
+        return Checked(securityContextHolderStrategy.createEmptyContext(), generated = true)
+    }
+
+    private fun isActive(principal: UserPrincipal): Boolean {
+        val user = userRepository.findById(principal.id).getOrNull() ?: return false
+        return user.passwordChangedAt == principal.passwordChangedAt
+    }
+
+    private class Checked(val context: SecurityContext, val generated: Boolean)
+}
