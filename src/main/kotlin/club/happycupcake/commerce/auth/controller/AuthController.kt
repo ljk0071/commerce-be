@@ -1,0 +1,77 @@
+package club.happycupcake.commerce.auth.controller
+
+import club.happycupcake.commerce.auth.controller.dto.request.LoginRequest
+import club.happycupcake.commerce.auth.controller.dto.request.SignupRequest
+import club.happycupcake.commerce.auth.controller.dto.response.AuthResponse
+import club.happycupcake.commerce.auth.controller.dto.response.UserResponse
+import club.happycupcake.commerce.auth.domain.User
+import club.happycupcake.commerce.auth.security.LoginSession
+import club.happycupcake.commerce.auth.security.UserPrincipal
+import club.happycupcake.commerce.auth.service.AuthService
+import club.happycupcake.commerce.common.error.ProblemDetails
+import jakarta.servlet.http.HttpServletRequest
+import jakarta.servlet.http.HttpServletResponse
+import jakarta.validation.Valid
+import org.springframework.http.HttpStatus
+import org.springframework.security.authentication.AuthenticationManager
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.web.ErrorResponseException
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.ResponseStatus
+import org.springframework.web.bind.annotation.RestController
+
+/**
+ * 회원가입, 로그인, 내 정보. 로그아웃은 Spring Security `logout`이 처리한다([club.happycupcake.commerce.config.SecurityConfig]).
+ * 로그인에 성공하면 세션 id와 CSRF 토큰이 바뀌고, 새 `SESSION`, `XSRF-TOKEN` 쿠키가 응답에 실린다([LoginSession]).
+ */
+@RestController
+@RequestMapping(version = "v1", path = ["/api/{version}"])
+class AuthController(
+    private val authService: AuthService,
+    private val authenticationManager: AuthenticationManager,
+    private val loginSession: LoginSession,
+) {
+
+    /** 가입하고 바로 로그인한다. */
+    @PostMapping("/auth/signup")
+    @ResponseStatus(HttpStatus.CREATED)
+    fun signup(
+        @Valid @RequestBody body: SignupRequest,
+        request: HttpServletRequest,
+        response: HttpServletResponse,
+    ): AuthResponse {
+        val user = authService.signup(email = body.email, password = body.password, name = body.name)
+        logIn(body.email, body.password, request, response)
+        return AuthResponse(user.toResponse())
+    }
+
+    /** 이메일이 없거나 비밀번호가 틀리면 `BadCredentialsException`이 나고 401 INVALID_CREDENTIALS가 된다. */
+    @PostMapping("/auth/login")
+    fun login(
+        @Valid @RequestBody body: LoginRequest,
+        request: HttpServletRequest,
+        response: HttpServletResponse,
+    ): AuthResponse {
+        val principal = logIn(body.email, body.password, request, response)
+        return AuthResponse(currentUser(principal).toResponse())
+    }
+
+    @GetMapping("/me")
+    fun me(@AuthenticationPrincipal principal: UserPrincipal): UserResponse = currentUser(principal).toResponse()
+
+    private fun logIn(email: String, password: String, request: HttpServletRequest, response: HttpServletResponse): UserPrincipal {
+        val authentication = authenticationManager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(email, password))
+        loginSession.start(authentication, request, response)
+        return authentication.principal as UserPrincipal
+    }
+
+    /** 세션을 확인한 뒤 응답을 만들기 전에 탈퇴한 경우만 여기서 걸린다. */
+    private fun currentUser(principal: UserPrincipal): User =
+        authService.findUser(principal.id) ?: throw ErrorResponseException(HttpStatus.UNAUTHORIZED, ProblemDetails.unauthorized(), null)
+
+    private fun User.toResponse() = UserResponse(id = requireNotNull(id), email = email, name = name)
+}

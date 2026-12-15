@@ -1,0 +1,243 @@
+package club.happycupcake.commerce.auth
+
+import club.happycupcake.commerce.TestcontainersConfiguration
+import club.happycupcake.commerce.auth.domain.User
+import club.happycupcake.commerce.auth.domain.UserRepository
+import club.happycupcake.commerce.auth.service.AuthService
+import club.happycupcake.commerce.auth.service.EmailTakenException
+import java.time.Clock
+import jakarta.servlet.http.Cookie
+import java.time.Instant
+import java.util.Base64
+import java.util.UUID
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.context.annotation.Import
+import org.springframework.data.redis.core.StringRedisTemplate
+import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.security.crypto.password.PasswordEncoder
+import org.springframework.session.Session
+import org.springframework.session.SessionRepository
+import org.springframework.test.web.servlet.assertj.MockMvcTester
+import org.springframework.test.web.servlet.assertj.MvcTestResult
+
+/** 회원가입, 로그인, 로그아웃, 내 정보와 세션 수명. 실제 PostgreSQL과 Redis로 돈다. */
+@SpringBootTest
+@AutoConfigureMockMvc
+@Import(TestcontainersConfiguration::class)
+class AuthApiTest(
+    @Autowired private val mvc: MockMvcTester,
+    @Autowired private val userRepository: UserRepository,
+    @Autowired private val passwordEncoder: PasswordEncoder,
+    @Autowired private val redis: StringRedisTemplate,
+    @Autowired sessionRepository: SessionRepository<*>,
+) {
+
+    @Suppress("UNCHECKED_CAST")
+    private val sessionRepository = sessionRepository as SessionRepository<Session>
+
+    @Test
+    fun `가입하면 201과 사용자를 주고 바로 로그인된다`() {
+        val email = newEmail()
+        val xsrf = xsrfToken()
+
+        val result = post("/api/v1/auth/signup", """{"email":"${email.uppercase()}","password":"password123","name":"홍길동"}""", xsrf)
+
+        assertThat(result).hasStatus(HttpStatus.CREATED)
+        assertThat(result).bodyJson().extractingPath("$.user.email").isEqualTo(email)
+        assertThat(result).bodyJson().extractingPath("$.user.name").isEqualTo("홍길동")
+        assertThat(result.lastCookie("XSRF-TOKEN").value).isNotBlank().isNotEqualTo(xsrf)
+
+        val me = mvc.get().uri("/api/v1/me").cookie(result.lastCookie("SESSION")).exchange()
+        assertThat(me).hasStatus(HttpStatus.OK)
+        assertThat(me).bodyJson().extractingPath("$.email").isEqualTo(email)
+    }
+
+    @Test
+    fun `가입 직후 응답에 온 XSRF-TOKEN으로 바로 상태를 바꾸는 요청을 보낼 수 있다`() {
+        val signup = post("/api/v1/auth/signup", """{"email":"${newEmail()}","password":"password123","name":"홍길동"}""", xsrfToken())
+
+        val logout = post("/api/v1/auth/logout", "", signup.lastCookie("XSRF-TOKEN").value, signup.lastCookie("SESSION"))
+
+        assertThat(logout).hasStatus(HttpStatus.NO_CONTENT)
+    }
+
+    @Test
+    fun `가입한 이메일로 다시 가입하면 409 EMAIL_TAKEN이다`() {
+        val email = newEmail()
+        saveMember(email, "password123")
+
+        val result = post("/api/v1/auth/signup", """{"email":"$email","password":"password123","name":"홍길동"}""", xsrfToken())
+
+        assertThat(result).hasStatus(HttpStatus.CONFLICT)
+        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("EMAIL_TAKEN")
+    }
+
+    @Test
+    fun `먼저 확인한 뒤 다른 요청이 같은 이메일로 가입해도 유일 인덱스 위반이 409 EMAIL_TAKEN이 된다`() {
+        val email = newEmail()
+        // 중복 확인(existsByEmail)을 통과한 직후 다른 요청이 같은 이메일을 저장한 상황을 만든다.
+        val raceRepository =
+            object : UserRepository by userRepository {
+                override fun existsByEmail(email: String): Boolean = false.also { saveMember(email, "password123") }
+            }
+        val authService = AuthService(raceRepository, passwordEncoder, Clock.systemUTC())
+
+        assertThatThrownBy { authService.signup(email = email, password = "password123", name = "홍길동") }
+            .isInstanceOf(EmailTakenException::class.java)
+    }
+
+    @Test
+    fun `72바이트를 넘는 비밀번호는 500이 아니라 400 VALIDATION_FAILED다`() {
+        val password = "가".repeat(25) // 75바이트, 계약의 64자 제한 안
+
+        val result = post("/api/v1/auth/signup", """{"email":"${newEmail()}","password":"$password","name":"홍길동"}""", xsrfToken())
+
+        assertThat(result).hasStatus(HttpStatus.BAD_REQUEST)
+        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("VALIDATION_FAILED")
+        assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("password")
+    }
+
+    @Test
+    fun `로그인하면 세션 id가 바뀌고 로그인 전 세션은 사라진다`() {
+        val email = newEmail()
+        saveMember(email, "password123")
+        val before = sessionRepository.createSession().also { sessionRepository.save(it) }
+
+        val result = login(email, "password123", xsrfToken(), sessionCookie(before.id))
+
+        assertThat(result).hasStatus(HttpStatus.OK)
+        assertThat(result).bodyJson().extractingPath("$.user.email").isEqualTo(email)
+        val after = sessionId(result.lastCookie("SESSION"))
+        assertThat(after).isNotEqualTo(before.id)
+        assertThat(sessionRepository.findById(before.id)).isNull()
+        assertThat(sessionRepository.findById(after)).isNotNull()
+    }
+
+    @Test
+    fun `틀린 비밀번호와 없는 이메일은 같은 401 INVALID_CREDENTIALS다`() {
+        val email = newEmail()
+        saveMember(email, "password123")
+
+        val wrongPassword = login(email, "wrong-password", xsrfToken())
+        val unknownEmail = login(newEmail(), "password123", xsrfToken())
+
+        for (result in listOf(wrongPassword, unknownEmail)) {
+            assertThat(result).hasStatus(HttpStatus.UNAUTHORIZED)
+            assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("INVALID_CREDENTIALS")
+            assertThat(result).bodyJson().extractingPath("$.detail").isEqualTo("이메일 또는 비밀번호가 맞지 않습니다.")
+        }
+    }
+
+    @Test
+    fun `로그인도 CSRF 토큰이 없으면 403 FORBIDDEN이다`() {
+        val email = newEmail()
+        saveMember(email, "password123")
+
+        val result =
+            mvc.post().uri("/api/v1/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"email":"$email","password":"password123"}""")
+                .exchange()
+
+        assertThat(result).hasStatus(HttpStatus.FORBIDDEN)
+        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("FORBIDDEN")
+    }
+
+    @Test
+    fun `로그아웃하면 204이고 그 세션으로는 401이다`() {
+        val email = newEmail()
+        saveMember(email, "password123")
+        val login = login(email, "password123", xsrfToken())
+        val session = login.lastCookie("SESSION")
+
+        val logout = post("/api/v1/auth/logout", "", login.lastCookie("XSRF-TOKEN").value, session)
+
+        assertThat(logout).hasStatus(HttpStatus.NO_CONTENT)
+        assertThat(logout.lastCookie("XSRF-TOKEN").maxAge).isZero()
+        assertThat(logout.lastCookie("SESSION").maxAge).isZero()
+        assertThat(sessionRepository.findById(sessionId(session))).isNull()
+        assertThat(mvc.get().uri("/api/v1/me").cookie(session).exchange()).hasStatus(HttpStatus.UNAUTHORIZED)
+    }
+
+    @Test
+    fun `다른 곳에서 비밀번호를 바꾸면 기존 세션은 401이 되고 Redis에서도 지워진다`() {
+        val email = newEmail()
+        val member = saveMember(email, "password123")
+        val session = login(email, "password123", xsrfToken()).lastCookie("SESSION")
+        assertThat(mvc.get().uri("/api/v1/me").cookie(session).exchange()).hasStatus(HttpStatus.OK)
+
+        member.changePassword(requireNotNull(passwordEncoder.encode("new-password")), Instant.now())
+        userRepository.saveAndFlush(member)
+
+        val me = mvc.get().uri("/api/v1/me").cookie(session).exchange()
+        assertThat(me).hasStatus(HttpStatus.UNAUTHORIZED)
+        assertThat(me).bodyJson().extractingPath("$.code").isEqualTo("UNAUTHORIZED")
+        assertThat(sessionRepository.findById(sessionId(session))).isNull()
+    }
+
+    @Test
+    fun `탈퇴하면 기존 세션은 401이 된다`() {
+        val email = newEmail()
+        val member = saveMember(email, "password123")
+        val session = login(email, "password123", xsrfToken()).lastCookie("SESSION")
+
+        userRepository.delete(member)
+
+        assertThat(mvc.get().uri("/api/v1/me").cookie(session).exchange()).hasStatus(HttpStatus.UNAUTHORIZED)
+    }
+
+    @Test
+    fun `세션의 인증 정보는 비밀번호 해시 없이 JSON으로 저장된다`() {
+        val email = newEmail()
+        saveMember(email, "password123")
+        val session = login(email, "password123", xsrfToken()).lastCookie("SESSION")
+
+        val stored =
+            redis.opsForHash<String, String>()
+                .get("commerce:session:sessions:${sessionId(session)}", "sessionAttr:SPRING_SECURITY_CONTEXT")
+
+        assertThat(stored).isNotNull()
+        assertThat(stored).startsWith("{").contains("\"@class\"", "UserPrincipal", email, "FACTOR_PASSWORD")
+        assertThat(stored).doesNotContain("passwordHash", "\$2a\$")
+    }
+
+    private fun newEmail() = "member-${UUID.randomUUID()}@example.com"
+
+    private fun saveMember(email: String, password: String): User =
+        userRepository.saveAndFlush(
+            User(email = email, name = "회원").apply {
+                changePassword(requireNotNull(passwordEncoder.encode(password)), Instant.now())
+            },
+        )
+
+    /** 아무 GET이나 하면 `XSRF-TOKEN` 쿠키가 온다. */
+    private fun xsrfToken(): String = mvc.get().uri("/api/v1/categories").exchange().lastCookie("XSRF-TOKEN").value
+
+    private fun login(email: String, password: String, xsrf: String, session: Cookie? = null) =
+        post("/api/v1/auth/login", """{"email":"$email","password":"$password"}""", xsrf, session)
+
+    private fun post(uri: String, json: String, xsrf: String, session: Cookie? = null): MvcTestResult {
+        val cookies = listOfNotNull(Cookie("XSRF-TOKEN", xsrf), session).toTypedArray()
+        return mvc.post().uri(uri)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(json)
+            .header("X-XSRF-TOKEN", xsrf)
+            .cookie(*cookies)
+            .exchange()
+    }
+
+    /** 같은 이름의 쿠키가 여러 번 오면(지우고 새로 쓰기) 브라우저처럼 마지막 값을 쓴다. */
+    private fun MvcTestResult.lastCookie(name: String): Cookie =
+        requireNotNull(response.cookies.lastOrNull { it.name == name }) { "$name 쿠키가 없다" }
+
+    /** Spring Session은 쿠키 값에 세션 id를 base64로 넣는다. */
+    private fun sessionId(cookie: Cookie) = String(Base64.getDecoder().decode(cookie.value))
+
+    private fun sessionCookie(sessionId: String) = Cookie("SESSION", Base64.getEncoder().encodeToString(sessionId.toByteArray()))
+}
