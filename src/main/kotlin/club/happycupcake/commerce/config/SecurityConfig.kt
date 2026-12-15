@@ -70,6 +70,8 @@ class SecurityConfig {
 
             authorizeHttpRequests {
                 authorize("/error", permitAll)
+                authorize(HttpMethod.GET, "/docs", permitAll)
+                authorize(HttpMethod.GET, "/docs/**", permitAll)
                 authorize(HttpMethod.POST, "/api/*/auth/signup", permitAll)
                 authorize(HttpMethod.POST, "/api/*/auth/login", permitAll)
                 authorize(HttpMethod.POST, "/api/*/auth/oauth/token", permitAll)

@@ -56,6 +56,19 @@ spring:
     resources:
       add-mappings: false
 
+# API 문서(Scalar). 기본은 끄고 local 프로필에서 켠다. 문서는 REST Docs 테스트로 만든 classpath:/docs/openapi3.yaml이다.
+scalar:
+  enabled: false
+  path: /docs
+  url: /docs/openapi3.yaml
+  page-title: commerce API
+  show-operation-id: true
+  # Scalar 서비스로 나가는 기능은 끈다: 사용 통계, AI 질문, 상단 개발자 도구(Deploy API, Generate SDK).
+  telemetry: false
+  agent:
+    disabled: true
+  show-developer-tools: never
+
 server:
   forward-headers-strategy: framework
   servlet:
