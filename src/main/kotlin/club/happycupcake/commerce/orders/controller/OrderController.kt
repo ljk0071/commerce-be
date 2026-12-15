@@ -48,4 +48,9 @@ class OrderController(private val orderService: OrderService) {
     @GetMapping("/{orderId}")
     fun getOrder(@AuthenticationPrincipal principal: UserPrincipal, @PathVariable @Min(1) orderId: Long): OrderResponse =
         orderService.getOrder(principal.id, orderId)
+
+    /** 이미 취소한 주문도 200과 현재 주문이다. */
+    @PostMapping("/{orderId}/cancel")
+    fun cancelOrder(@AuthenticationPrincipal principal: UserPrincipal, @PathVariable @Min(1) orderId: Long): OrderResponse =
+        orderService.cancelOrder(principal.id, orderId)
 }

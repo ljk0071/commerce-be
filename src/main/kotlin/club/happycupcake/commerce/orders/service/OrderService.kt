@@ -9,9 +9,11 @@ import club.happycupcake.commerce.orders.controller.dto.request.CreateOrderReque
 import club.happycupcake.commerce.orders.controller.dto.response.OrderResponse
 import club.happycupcake.commerce.orders.controller.dto.response.OrderSummaryResponse
 import club.happycupcake.commerce.orders.domain.Order
+import club.happycupcake.commerce.orders.domain.OrderAction
 import club.happycupcake.commerce.orders.domain.OrderAddress
 import club.happycupcake.commerce.orders.domain.OrderLine
 import club.happycupcake.commerce.orders.domain.OrderRepository
+import club.happycupcake.commerce.orders.domain.OrderStatus
 import java.security.SecureRandom
 import java.time.Clock
 import java.time.Instant
@@ -101,6 +103,28 @@ class OrderService(
     @Transactional(readOnly = true)
     fun getOrder(userId: Long, orderId: Long): OrderResponse =
         responses.toResponse(orderRepository.findByIdAndUserId(orderId, userId) ?: throw OrderNotFoundException())
+
+    /**
+     * 주문을 취소한다(BACKEND_GUIDE "주문 상태"). 주문 행을 잠그고 처리하므로 같은 주문의 결제, 취소, 만료가 동시에 와도 하나씩 처리된다.
+     * 이미 취소한 주문은 그대로 200이고, 배송이 시작된 주문은 409 `ORDER_NOT_CANCELLABLE`이다.
+     */
+    fun cancelOrder(userId: Long, orderId: Long): OrderResponse {
+        val order = orderRepository.findForUpdateByIdAndUserId(orderId, userId) ?: throw OrderNotFoundException()
+        if (order.status == OrderStatus.CANCELLED) return responses.toResponse(order)
+        if (!order.status.allows(OrderAction.CANCEL)) throw OrderNotCancellableException(order.status)
+        // 결제한 주문은 먼저 토스로 환불해야 한다. 환불은 다음 단계(refund)에서 붙인다. 그때까지 PAID 주문은 생기지 않는다.
+        check(order.status != OrderStatus.PAID) { "refunds are not implemented yet" }
+        cancelAndRelease(order, Instant.now(clock))
+        return responses.toResponse(order)
+    }
+
+    /** 잠근 주문을 취소하고 예약한 재고를 돌려준다. 여러 상품은 예약할 때처럼 id 오름차순이다. 취소와 만료가 함께 쓴다. */
+    fun cancelAndRelease(order: Order, at: Instant) {
+        order.cancel(at)
+        order.lines.groupBy { it.productId }.toSortedMap().forEach { (productId, lines) ->
+            productRepository.releaseStock(productId, lines.sumOf { it.quantity })
+        }
+    }
 
     /**
      * 토스에 넘길 주문 id. 주문마다 달라야 하고 `^[A-Za-z0-9_-]{6,64}$`다. 날짜 뒤에 난수를 붙여, DB를 초기화해도 누구나 쓰는 문서용 테스트 키에서

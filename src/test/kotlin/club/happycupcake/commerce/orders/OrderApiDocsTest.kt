@@ -2,8 +2,9 @@ package club.happycupcake.commerce.orders
 
 import club.happycupcake.commerce.catalog.CatalogTestData
 import club.happycupcake.commerce.docs.ApiDocs.document
-import club.happycupcake.commerce.docs.ApiDocs.imageFields
+import club.happycupcake.commerce.docs.ApiDocs.ORDER_STATUS
 import club.happycupcake.commerce.docs.ApiDocs.moneyFields
+import club.happycupcake.commerce.docs.ApiDocs.orderFields
 import club.happycupcake.commerce.docs.ApiDocs.pageFields
 import club.happycupcake.commerce.docs.ApiDocs.problemFields
 import club.happycupcake.commerce.docs.ApiDocs.validationProblemFields
@@ -120,7 +121,7 @@ class OrderApiDocsTest(
                         fieldWithPath("content").type(JsonFieldType.ARRAY).description("주문"),
                         fieldWithPath("content[].id").type(JsonFieldType.NUMBER).description("주문 id"),
                         fieldWithPath("content[].orderNumber").type(JsonFieldType.STRING).description("주문번호. 만든 날짜와 id. 예 `20261124-000123`"),
-                        fieldWithPath("content[].status").type(JsonFieldType.STRING).description(STATUS),
+                        fieldWithPath("content[].status").type(JsonFieldType.STRING).description(ORDER_STATUS),
                         fieldWithPath("content[].createdAt").type(JsonFieldType.STRING).description("주문한 시각"),
                         *moneyFields("content[].total", "결제 금액"),
                         fieldWithPath("content[].firstLineName").type(JsonFieldType.STRING).description("첫 항목의 상품명"),
@@ -209,40 +210,8 @@ class OrderApiDocsTest(
             .responseFields(*responseFields)
             .build()
 
-    private fun orderFields(): Array<FieldDescriptor> =
-        arrayOf(
-            fieldWithPath("id").type(JsonFieldType.NUMBER).description("주문 id"),
-            fieldWithPath("orderNumber").type(JsonFieldType.STRING).description("주문번호. 만든 날짜와 id. 예 `20261124-000123`"),
-            fieldWithPath("status").type(JsonFieldType.STRING).description(STATUS),
-            fieldWithPath("createdAt").type(JsonFieldType.STRING).description("주문한 시각. ISO-8601, 오프셋 포함"),
-            fieldWithPath("paymentDueAt").type(JsonFieldType.STRING).description("결제 기한. `PENDING_PAYMENT`일 때만 값이 있고 그 밖에는 null").optional(),
-            fieldWithPath("paidAt").type(JsonFieldType.STRING).description("결제한 시각. 결제 전이면 null").optional(),
-            fieldWithPath("cancelledAt").type(JsonFieldType.STRING).description("취소한 시각. 취소 전이면 null").optional(),
-            fieldWithPath("lines").type(JsonFieldType.ARRAY).description("장바구니에 담은 순서대로. 주문할 때의 상품명, 사진, 가격이다"),
-            fieldWithPath("lines[].productId").type(JsonFieldType.NUMBER).description("상품 id"),
-            fieldWithPath("lines[].name").type(JsonFieldType.STRING).description("주문할 때의 상품명"),
-            *imageFields("lines[].thumbnail"),
-            *moneyFields("lines[].unitPrice", "주문할 때의 가격"),
-            fieldWithPath("lines[].quantity").type(JsonFieldType.NUMBER).description("수량"),
-            *moneyFields("lines[].lineTotal", "unitPrice × quantity"),
-            *moneyFields("subtotal", "lineTotal의 합"),
-            *moneyFields("shippingFee", "주문할 때 정한 배송비"),
-            *moneyFields("total", "결제 금액. subtotal + shippingFee"),
-            fieldWithPath("shippingAddress").type(JsonFieldType.OBJECT).description("배송지"),
-            fieldWithPath("shippingAddress.recipient").type(JsonFieldType.STRING).description("받는 사람"),
-            fieldWithPath("shippingAddress.phone").type(JsonFieldType.STRING).description("휴대폰 번호"),
-            fieldWithPath("shippingAddress.postalCode").type(JsonFieldType.STRING).description("우편번호"),
-            fieldWithPath("shippingAddress.address1").type(JsonFieldType.STRING).description("주소"),
-            fieldWithPath("shippingAddress.address2").type(JsonFieldType.STRING).description("상세 주소. 없으면 뺀다").optional(),
-            fieldWithPath("shippingAddress.memo").type(JsonFieldType.STRING).description("배송 메모. 없으면 뺀다").optional(),
-            fieldWithPath("payment").type(JsonFieldType.OBJECT).description("결제 정보. 결제 전이면 null").optional(),
-            fieldWithPath("allowedActions").type(JsonFieldType.ARRAY)
-                .description("지금 할 수 있는 행동. `PENDING_PAYMENT`는 `[PAY, CANCEL]`, `PAID`는 `[CANCEL]`, 그 밖에는 `[]`. 프론트엔드는 이 배열로 버튼을 정한다"),
-        )
-
     private companion object {
         const val TAG = "주문"
-        const val STATUS = "`PENDING_PAYMENT`, `PAID`, `SHIPPED`, `DELIVERED`, `CANCELLED`"
         const val BODY =
             """{"shippingAddress":{"recipient":"김테스트","phone":"010-1234-5678","postalCode":"06236","address1":"서울시 강남구 테헤란로 1","address2":"101호"}}"""
     }
