@@ -18,6 +18,9 @@ import org.springframework.security.web.csrf.CsrfException
 import org.springframework.validation.method.ParameterErrors
 import org.springframework.web.ErrorResponse
 import org.springframework.web.bind.MethodArgumentNotValidException
+import org.springframework.web.bind.MissingRequestHeaderException
+import org.springframework.web.bind.MissingServletRequestParameterException
+import org.springframework.web.bind.ServletRequestBindingException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RequestHeader
@@ -87,6 +90,28 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         return handleExceptionInternal(ex, problem, headers, status, request)
     }
 
+    /** `?productId=`처럼 필수 쿼리 파라미터가 없다. */
+    override fun handleMissingServletRequestParameter(
+        ex: MissingServletRequestParameterException,
+        headers: HttpHeaders,
+        status: HttpStatusCode,
+        request: WebRequest,
+    ): ResponseEntity<Any>? {
+        val problem = ProblemDetails.validationFailed(listOf(FieldError(ex.parameterName, REQUIRED_VALUE)))
+        return handleExceptionInternal(ex, problem, headers, status, request)
+    }
+
+    /** `Idempotency-Key`처럼 필수 헤더가 없다. 그 밖의 바인딩 오류는 상태별 기본 본문이다. */
+    override fun handleServletRequestBindingException(
+        ex: ServletRequestBindingException,
+        headers: HttpHeaders,
+        status: HttpStatusCode,
+        request: WebRequest,
+    ): ResponseEntity<Any>? {
+        val problem = (ex as? MissingRequestHeaderException)?.let { ProblemDetails.validationFailed(listOf(FieldError(it.headerName, REQUIRED_VALUE))) }
+        return handleExceptionInternal(ex, problem, headers, status, request)
+    }
+
     /**
      * code가 없는 본문(Spring이 만든 ProblemDetail 포함)을 상태별 기본 `Problem`으로 바꾼다.
      * [ErrorResponse] 예외는 [body]가 null로 오고 본문은 예외가 가진다. 상위 구현과 같은 방법으로 꺼낸다.
@@ -146,5 +171,6 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
 
     private companion object {
         const val INVALID_VALUE = "올바른 값이 아닙니다."
+        const val REQUIRED_VALUE = "값이 필요합니다."
     }
 }
