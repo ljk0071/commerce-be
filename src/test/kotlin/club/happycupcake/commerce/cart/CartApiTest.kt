@@ -185,6 +185,7 @@ class CartApiTest(
             val result = mvc.delete().uri("/api/v1/cart/items?$query").signedIn(user).exchange()
             assertThat(result).describedAs(query.take(30)).hasStatus(HttpStatus.BAD_REQUEST)
             assertThat(result).describedAs(query.take(30)).bodyJson().extractingPath("$.code").isEqualTo("VALIDATION_FAILED")
+            assertThat(result).describedAs(query.take(30)).bodyJson().extractingPath("$.errors[0].field").isEqualTo("productId")
         }
         assertThat(productIds(cart(user))).containsExactly(product.id)
     }
