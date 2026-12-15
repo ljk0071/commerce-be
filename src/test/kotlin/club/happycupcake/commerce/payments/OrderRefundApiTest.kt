@@ -108,10 +108,126 @@ class OrderRefundApiTest(
         assertThat(toss.requestsFor(paid.paymentKey).filter { it.path.endsWith("/cancel") }).isEmpty()
     }
 
-    /** 재고 10개인 상품 하나를 주문하고 [prefix]로 시작하는 paymentKey로 결제한다. */
-    private fun pay(prefix: String): Paid {
+    @Test
+    fun `결과를 모르는 승인이 토스에서 승인됐으면 결제 대기 주문을 취소할 때 환불하고 취소한다`() {
+        val pending = pendingWithUnknownApproval("pay_")
+        toss.recover(pending.paymentKey)
+        toss.approved(pending.paymentKey, pending.tossOrderId, pending.total)
+
+        val result = cancel(pending.paid)
+
+        assertThat(result).hasStatus(HttpStatus.OK)
+        assertThat(result).bodyJson().extractingPath("$.status").isEqualTo("CANCELLED")
+        assertThat(paymentStatus(pending.paymentKey)).isEqualTo("CANCELLED")
+        assertThat(toss.requestsFor(pending.paymentKey).filter { it.path.endsWith("/cancel") }).hasSize(1)
+        assertThat(stock(pending.paid.product)).isEqualTo(10)
+    }
+
+    @Test
+    fun `결과를 모르는 승인이 토스에 없으면 거절로 적고 결제 대기 주문을 취소한다`() {
+        val pending = pendingWithUnknownApproval("pay_")
+        toss.recover(pending.paymentKey)
+
+        val result = cancel(pending.paid)
+
+        assertThat(result).hasStatus(HttpStatus.OK)
+        assertThat(result).bodyJson().extractingPath("$.status").isEqualTo("CANCELLED")
+        assertThat(paymentStatus(pending.paymentKey)).isEqualTo("REJECTED")
+        assertThat(toss.requestsFor(pending.paymentKey).filter { it.path.endsWith("/cancel") }).isEmpty()
+        assertThat(stock(pending.paid.product)).isEqualTo(10)
+    }
+
+    @Test
+    fun `승인 결과를 아직 모르면 결제 대기 주문을 취소하지 않고 500이다`() {
+        val pending = pendingWithUnknownApproval("pay_")
+
+        val result = cancel(pending.paid)
+
+        assertThat(result).hasStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("INTERNAL_ERROR")
+        assertThat(get(pending.paid)).bodyJson().extractingPath("$.status").isEqualTo("PENDING_PAYMENT")
+        assertThat(paymentStatus(pending.paymentKey)).isEqualTo("CONFIRMING")
+        assertThat(stock(pending.paid.product)).isEqualTo(9)
+    }
+
+    @Test
+    fun `결과를 모르던 승인이 승인됐는데 환불이 실패하면 500이고 주문은 PAID로 남는다`() {
+        val pending = pendingWithUnknownApproval("norefund_")
+        toss.recover(pending.paymentKey)
+        toss.approved(pending.paymentKey, pending.tossOrderId, pending.total)
+
+        val result = cancel(pending.paid)
+
+        assertThat(result).hasStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+        assertThat(get(pending.paid)).bodyJson().extractingPath("$.status").isEqualTo("PAID")
+        assertThat(paymentStatus(pending.paymentKey)).isEqualTo("DONE")
+        assertThat(stock(pending.paid.product)).isEqualTo(9)
+    }
+
+    @Test
+    fun `토스가 환불을 아직 처리 중이라고 답하면 잠시 뒤 같은 키로 다시 보낸다`() {
+        val paid = pay("pay_")
+        toss.busyCancels(paid.paymentKey, 2)
+
+        val result = cancel(paid)
+
+        assertThat(result).hasStatus(HttpStatus.OK)
+        assertThat(paymentStatus(paid.paymentKey)).isEqualTo("CANCELLED")
+        val refunds = toss.requestsFor(paid.paymentKey).filter { it.path.endsWith("/cancel") }
+        assertThat(refunds).hasSize(3)
+        assertThat(refunds.map { it.idempotencyKey }.toSet()).containsExactly(TossPayments.idempotencyKey("cancel", paid.paymentKey))
+    }
+
+    @Test
+    fun `승인된 결제가 둘이면 환불하지 않은 결제를 주문의 결제로 보고 환불한다`() {
+        val refundedKey = "old_${UUID.randomUUID()}"
+        val paid = pay("pay_") { orderId, tossOrderId, total -> refundedPayment(orderId, refundedKey, tossOrderId, total) }
+
+        assertThat(get(paid)).bodyJson().extractingPath("$.payment.method").isEqualTo("카드")
+        assertThat(cancel(paid)).hasStatus(HttpStatus.OK)
+
+        assertThat(toss.requestsFor(paid.paymentKey).filter { it.path.endsWith("/cancel") }).hasSize(1)
+        assertThat(paymentStatus(paid.paymentKey)).isEqualTo("CANCELLED")
+    }
+
+    private data class Pending(val paid: Paid, val paymentKey: String, val tossOrderId: String, val total: Long)
+
+    /** 결제 대기 주문을 만들고, 토스가 응답하지 않아 결과를 모르는 승인 시도(CONFIRMING)를 남긴다. 토스는 [FakeTossServer.recover]까지 500이다. */
+    private fun pendingWithUnknownApproval(prefix: String): Pending {
         val user = users.signUp()
         val product = data.product(data.category(), stockQuantity = 10)
+        val (orderId, tossOrderId, total) = order(user, product)
+        val paymentKey = "$prefix${UUID.randomUUID()}"
+        toss.outage(paymentKey)
+        assertThat(confirm(user, orderId, paymentKey, tossOrderId, total)).hasStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+        assertThat(paymentStatus(paymentKey)).isEqualTo("CONFIRMING")
+        return Pending(Paid(user, orderId, paymentKey, product), paymentKey, tossOrderId, total)
+    }
+
+    /** 먼저 승인되었다가 환불된 결제. 주문의 결제보다 먼저 들어간 행이다. */
+    private fun refundedPayment(orderId: Long, paymentKey: String, tossOrderId: String, total: Long) {
+        jdbc.update(
+            """
+            insert into payments (order_id, payment_key, toss_order_id, amount, status, method, approved_at, attempted_at, version, created_at, updated_at)
+            values (?, ?, ?, ?, 'CANCELLED', '간편결제', now() - interval '10 minutes', now(), 0, now(), now())
+            """.trimIndent(),
+            orderId, paymentKey, tossOrderId, total,
+        )
+    }
+
+    /** 재고 10개인 상품 하나를 주문하고 [prefix]로 시작하는 paymentKey로 결제한다. [beforePaying]은 결제하기 전에 부른다. */
+    private fun pay(prefix: String, beforePaying: (Long, String, Long) -> Unit = { _, _, _ -> }): Paid {
+        val user = users.signUp()
+        val product = data.product(data.category(), stockQuantity = 10)
+        val (orderId, tossOrderId, total) = order(user, product)
+        beforePaying(orderId, tossOrderId, total)
+        val paymentKey = "$prefix${UUID.randomUUID()}"
+        assertThat(confirm(user, orderId, paymentKey, tossOrderId, total)).hasStatus(HttpStatus.OK)
+        return Paid(user, orderId, paymentKey, product)
+    }
+
+    /** [product] 하나를 주문한다. 주문 id, tossOrderId, 결제 금액. */
+    private fun order(user: SignedIn, product: Product): Triple<Long, String, Long> {
         assertThat(
             mvc.put().uri("/api/v1/cart/items/{id}", product.id).signedIn(user).contentType(MediaType.APPLICATION_JSON).content("""{"quantity":1}""").exchange(),
         ).hasStatus(HttpStatus.OK)
@@ -120,12 +236,12 @@ class OrderRefundApiTest(
         val orderId = JsonPath.read<Number>(order.response.contentAsString, "$.id").toLong()
         val total = JsonPath.read<Number>(order.response.contentAsString, "$.total.amount").toLong()
         val tossOrderId = jdbc.queryForObject("select toss_order_id from orders where id = ?", String::class.java, orderId)!!
-        val paymentKey = "$prefix${UUID.randomUUID()}"
-        val confirm = mvc.post().uri("/api/v1/orders/{id}/payment/confirm", orderId).signedIn(user).header("Idempotency-Key", UUID.randomUUID().toString())
-            .contentType(MediaType.APPLICATION_JSON).content("""{"paymentKey":"$paymentKey","tossOrderId":"$tossOrderId","amount":$total}""").exchange()
-        assertThat(confirm).hasStatus(HttpStatus.OK)
-        return Paid(user, orderId, paymentKey, product)
+        return Triple(orderId, tossOrderId, total)
     }
+
+    private fun confirm(user: SignedIn, orderId: Long, paymentKey: String, tossOrderId: String, total: Long): MvcTestResult =
+        mvc.post().uri("/api/v1/orders/{id}/payment/confirm", orderId).signedIn(user).header("Idempotency-Key", UUID.randomUUID().toString())
+            .contentType(MediaType.APPLICATION_JSON).content("""{"paymentKey":"$paymentKey","tossOrderId":"$tossOrderId","amount":$total}""").exchange()
 
     private fun cancel(paid: Paid): MvcTestResult = mvc.post().uri("/api/v1/orders/{id}/cancel", paid.orderId).signedIn(paid.user).exchange()
 

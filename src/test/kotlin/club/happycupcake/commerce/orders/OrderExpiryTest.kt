@@ -3,18 +3,35 @@ package club.happycupcake.commerce.orders
 import club.happycupcake.commerce.TestcontainersConfiguration
 import club.happycupcake.commerce.catalog.CatalogTestData
 import club.happycupcake.commerce.catalog.domain.Product
+import club.happycupcake.commerce.orders.domain.OrderRepository
+import club.happycupcake.commerce.orders.service.OrderCanceller
 import club.happycupcake.commerce.orders.service.OrderExpiry
+import club.happycupcake.commerce.orders.service.OrderProperties
+import club.happycupcake.commerce.payments.domain.PaymentRepository
+import club.happycupcake.commerce.payments.service.UnknownApprovals
+import club.happycupcake.commerce.payments.toss.TossPayments
 import club.happycupcake.commerce.support.FakeTossConfiguration
 import club.happycupcake.commerce.support.FakeTossServer
 import club.happycupcake.commerce.support.SignedIn
 import club.happycupcake.commerce.support.TestUsers
 import club.happycupcake.commerce.support.signedIn
 import com.jayway.jsonpath.JsonPath
+import com.zaxxer.hikari.HikariDataSource
+import java.time.Clock
 import java.time.OffsetDateTime
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import javax.sql.DataSource
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatCode
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.config.AutowireCapableBeanFactory
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.context.annotation.Import
@@ -23,6 +40,8 @@ import org.springframework.http.MediaType
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.assertj.MockMvcTester
 import org.springframework.test.web.servlet.assertj.MvcTestResult
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 
 /** 결제 기한 만료와 결과를 모르는 승인 정리(BACKEND_GUIDE "결제 기한 만료", "타임아웃과 응답을 못 받은 승인"). */
 @SpringBootTest
@@ -35,6 +54,9 @@ class OrderExpiryTest(
     @Autowired private val expiry: OrderExpiry,
     @Autowired private val toss: FakeTossServer,
     @Autowired private val jdbc: JdbcTemplate,
+    @Autowired private val transactionManager: PlatformTransactionManager,
+    @Autowired private val dataSource: DataSource,
+    @Autowired private val beans: AutowireCapableBeanFactory,
 ) {
 
     private data class Placed(val user: SignedIn, val orderId: Long, val product: Product, val tossOrderId: String, val amount: Long)
@@ -192,6 +214,157 @@ class OrderExpiryTest(
         assertThat(toss.requestsFor(paymentKey)).anyMatch { it.path.endsWith("/cancel") }
     }
 
+    @Test
+    fun `정리 작업이 주문 잠금을 기다리는 사이 승인이 끝나면 그 결제를 환불하지 않는다`() {
+        val placed = place()
+        val paymentKey = "pay_${UUID.randomUUID()}"
+        confirming(placed, paymentKey, minutesAgo = 5)
+        toss.approved(paymentKey, placed.tossOrderId, placed.amount)
+        val paymentId = jdbc.queryForObject("select id from payments where payment_key = ?", Long::class.java, paymentKey)!!
+        val locked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            // 승인 요청이 주문을 잠그고 토스 승인을 기다리는 중이다.
+            val confirm =
+                pool.submit {
+                    TransactionTemplate(transactionManager).executeWithoutResult {
+                        jdbc.queryForList("select id from orders where id = ? for update", placed.orderId)
+                        locked.countDown()
+                        release.await()
+                        jdbc.update(
+                            "update payments set status = 'DONE', method = '카드', approved_at = now(), version = version + 1 where id = ?",
+                            paymentId,
+                        )
+                        jdbc.update("update orders set status = 'PAID', paid_at = now(), version = version + 1 where id = ?", placed.orderId)
+                    }
+                }
+            locked.await()
+            val settle = pool.submit { expiry.settle(paymentId) }
+            awaitLockWaiter()
+            release.countDown()
+            confirm.get(10, TimeUnit.SECONDS)
+            settle.get(10, TimeUnit.SECONDS)
+        } finally {
+            release.countDown()
+            pool.shutdown()
+        }
+
+        assertThat(toss.requestsFor(paymentKey).filter { it.path.endsWith("/cancel") }).isEmpty()
+        assertThat(paymentStatus(paymentKey)).isEqualTo("DONE")
+        assertThat(status(placed)).isEqualTo("PAID")
+    }
+
+    @Test
+    fun `같은 paymentKey로 다시 시도한 승인은 막 시작한 것으로 보고 정리 작업이 건드리지 않는다`() {
+        val placed = place()
+        val paymentKey = "blackhole_${UUID.randomUUID()}"
+        assertThat(confirm(placed, paymentKey)).hasStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+        firstAttemptedMinutesAgo(paymentKey, 5)
+        assertThat(confirm(placed, paymentKey)).hasStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+        val lookUps = toss.requestsFor(paymentKey).count { it.method == "GET" }
+
+        expiry.run()
+
+        assertThat(toss.requestsFor(paymentKey).count { it.method == "GET" }).isEqualTo(lookUps)
+        assertThat(paymentStatus(paymentKey)).isEqualTo("CONFIRMING")
+    }
+
+    @Test
+    fun `뒤늦게 승인된 결제의 환불이 실패하면 다음 회차에 같은 토스 키로 다시 환불한다`() {
+        val placed = place()
+        assertThat(mvc.post().uri("/api/v1/orders/{id}/cancel", placed.orderId).signedIn(placed.user).exchange()).hasStatus(HttpStatus.OK)
+        val paymentKey = "pay_${UUID.randomUUID()}"
+        confirming(placed, paymentKey, minutesAgo = 5)
+        toss.approved(paymentKey, placed.tossOrderId, placed.amount)
+        toss.outage(paymentKey, cancelOnly = true)
+
+        expiry.run()
+
+        assertThat(paymentStatus(paymentKey)).isEqualTo("DONE")
+        toss.recover(paymentKey)
+
+        expiry.run()
+
+        assertThat(status(placed)).isEqualTo("CANCELLED")
+        assertThat(paymentStatus(paymentKey)).isEqualTo("CANCELLED")
+        val refunds = toss.requestsFor(paymentKey).filter { it.path.endsWith("/cancel") }
+        assertThat(refunds.size).isGreaterThan(1)
+        assertThat(refunds.map { it.idempotencyKey }.toSet()).containsExactly(TossPayments.idempotencyKey("cancel", paymentKey))
+    }
+
+    @Test
+    fun `한 주문을 처리하다 실패해도 다음 주문과 승인 정리는 계속한다`() {
+        val broken = place()
+        val next = place()
+        val paying = place()
+        overdue(broken, minutes = 2)
+        overdue(next)
+        // 재고를 돌려줄 때 integer 범위를 넘어 이 주문의 취소만 실패한다.
+        jdbc.update("update products set stock_quantity = 2147483647 where id = ?", broken.product.id)
+        val paymentKey = "pay_${UUID.randomUUID()}"
+        confirming(paying, paymentKey, minutesAgo = 5)
+        toss.approved(paymentKey, paying.tossOrderId, paying.amount)
+        try {
+            assertThatCode { expiry.run() }.doesNotThrowAnyException()
+
+            assertThat(status(broken)).isEqualTo("PENDING_PAYMENT")
+            assertThat(status(next)).isEqualTo("CANCELLED")
+            assertThat(status(paying)).isEqualTo("PAID")
+        } finally {
+            jdbc.update("update products set stock_quantity = 9 where id = ?", broken.product.id)
+        }
+    }
+
+    @Test
+    fun `결과를 모르는 주문과 승인 시도가 배치를 채워도 다음 회차에는 그 뒤의 것을 처리한다`() {
+        val unknownOrder = place()
+        overdue(unknownOrder, minutes = 3)
+        confirming(unknownOrder, "blackhole_${UUID.randomUUID()}", minutesAgo = 0)
+        val next = place()
+        overdue(next)
+        val unknownAttempt = place()
+        confirming(unknownAttempt, "blackhole_${UUID.randomUUID()}", minutesAgo = 10)
+        val paying = place()
+        val paymentKey = "pay_${UUID.randomUUID()}"
+        confirming(paying, paymentKey, minutesAgo = 5)
+        toss.approved(paymentKey, paying.tossOrderId, paying.amount)
+        val oneAtATime = oneAtATime()
+        val waiting =
+            jdbc.queryForObject("select count(*) from orders where status = 'PENDING_PAYMENT' and payment_due_at <= now()", Int::class.java)!! +
+                jdbc.queryForObject("select count(*) from payments where status = 'CONFIRMING'", Int::class.java)!!
+
+        repeat(waiting + 2) { oneAtATime.run() }
+
+        assertThat(status(next)).isEqualTo("CANCELLED")
+        assertThat(status(paying)).isEqualTo("PAID")
+        assertThat(status(unknownOrder)).isEqualTo("PENDING_PAYMENT")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["listOrders", "getOrder", "cancelOrder", "startPaymentCheckout", "confirmPayment"])
+    fun `만료 처리는 요청 트랜잭션 밖에서 하므로 토스를 조회하는 동안 커넥션을 하나만 쥔다`(api: String) {
+        val placed = place()
+        overdue(placed)
+        val paymentKey = "pay_${UUID.randomUUID()}"
+        confirming(placed, paymentKey, minutesAgo = 0)
+        toss.approved(paymentKey, placed.tossOrderId, placed.amount)
+        val pool = dataSource.unwrap(HikariDataSource::class.java).hikariPoolMXBean
+        val held = CopyOnWriteArrayList<Int>()
+        toss.onLookUp(paymentKey) { held += pool.activeConnections }
+
+        when (api) {
+            "listOrders" -> mvc.get().uri("/api/v1/orders").signedIn(placed.user).exchange()
+            "getOrder" -> get(placed)
+            "cancelOrder" -> mvc.post().uri("/api/v1/orders/{id}/cancel", placed.orderId).signedIn(placed.user).exchange()
+            "startPaymentCheckout" -> mvc.post().uri("/api/v1/orders/{id}/payment/checkout", placed.orderId).signedIn(placed.user).exchange()
+            else -> confirm(placed, "pay_${UUID.randomUUID()}")
+        }
+
+        assertThat(held).containsExactly(1)
+        assertThat(paymentStatus(paymentKey)).isIn("DONE", "CANCELLED")
+    }
+
     /** 재고 10개인 상품 하나를 주문한다. */
     private fun place(user: SignedIn = users.signUp()): Placed {
         val product = data.product(data.category(), stockQuantity = 10)
@@ -206,9 +379,9 @@ class OrderExpiryTest(
         return Placed(user, orderId, product, tossOrderId, JsonPath.read<Number>(order.response.contentAsString, "$.total.amount").toLong())
     }
 
-    /** 결제 기한을 1분 전으로 옮긴다. */
-    private fun overdue(placed: Placed): OffsetDateTime {
-        jdbc.update("update orders set payment_due_at = date_trunc('second', now()) - interval '1 minute' where id = ?", placed.orderId)
+    /** 결제 기한을 [minutes]분 전으로 옮긴다. */
+    private fun overdue(placed: Placed, minutes: Int = 1): OffsetDateTime {
+        jdbc.update("update orders set payment_due_at = date_trunc('second', now()) - make_interval(mins => ?) where id = ?", minutes, placed.orderId)
         return jdbc.queryForObject("select payment_due_at from orders where id = ?", OffsetDateTime::class.java, placed.orderId)!!
     }
 
@@ -216,12 +389,47 @@ class OrderExpiryTest(
     private fun confirming(placed: Placed, paymentKey: String, minutesAgo: Int) {
         jdbc.update(
             """
-            insert into payments (order_id, payment_key, toss_order_id, amount, status, version, created_at, updated_at)
-            values (?, ?, ?, ?, 'CONFIRMING', 0, now() - make_interval(mins => ?), now())
+            insert into payments (order_id, payment_key, toss_order_id, amount, status, attempted_at, version, created_at, updated_at)
+            values (?, ?, ?, ?, 'CONFIRMING', now() - make_interval(mins => ?), 0, now() - make_interval(mins => ?), now())
             """.trimIndent(),
-            placed.orderId, paymentKey, placed.tossOrderId, placed.amount, minutesAgo,
+            placed.orderId, paymentKey, placed.tossOrderId, placed.amount, minutesAgo, minutesAgo,
         )
     }
+
+    /** 첫 승인 시도를 [minutes]분 전으로 옮긴다. */
+    private fun firstAttemptedMinutesAgo(paymentKey: String, minutes: Int) {
+        jdbc.update(
+            "update payments set created_at = now() - make_interval(mins => ?), attempted_at = now() - make_interval(mins => ?) where payment_key = ?",
+            minutes, minutes, paymentKey,
+        )
+    }
+
+    /** 한 회차에 단계마다 한 건만 처리하는 정리 작업. */
+    private fun oneAtATime(): OrderExpiry =
+        OrderExpiry(
+            beans.getBean(OrderRepository::class.java),
+            beans.getBean(PaymentRepository::class.java),
+            beans.getBean(OrderCanceller::class.java),
+            beans.getBean(UnknownApprovals::class.java),
+            beans.getBean(TossPayments::class.java),
+            beans.getBean(OrderProperties::class.java).copy(expiryBatchSize = 1),
+            beans.getBean(Clock::class.java),
+            transactionManager,
+        )
+
+    /** 다른 트랜잭션이 행 잠금을 기다리기 시작할 때까지 기다린다. */
+    private fun awaitLockWaiter() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (jdbc.queryForObject("select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'", Int::class.java) == 0) {
+            check(System.nanoTime() < deadline) { "no transaction waited for the order lock" }
+            Thread.sleep(10)
+        }
+    }
+
+    private fun confirm(placed: Placed, paymentKey: String): MvcTestResult =
+        mvc.post().uri("/api/v1/orders/{id}/payment/confirm", placed.orderId).signedIn(placed.user)
+            .header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON)
+            .content("""{"paymentKey":"$paymentKey","tossOrderId":"${placed.tossOrderId}","amount":${placed.amount}}""").exchange()
 
     private fun get(placed: Placed): MvcTestResult = mvc.get().uri("/api/v1/orders/{id}", placed.orderId).signedIn(placed.user).exchange()
 

@@ -19,7 +19,7 @@ enum class PaymentStatus { CONFIRMING, DONE, REJECTED, CANCELLED }
 @Entity
 @Table(name = "payments")
 @Audited
-class Payment(orderId: Long, paymentKey: String, tossOrderId: String, amount: Long) : BaseEntity() {
+class Payment(orderId: Long, paymentKey: String, tossOrderId: String, amount: Long, attemptedAt: Instant) : BaseEntity() {
 
     @Column(name = "order_id", nullable = false, updatable = false)
     val orderId: Long = orderId
@@ -56,11 +56,22 @@ class Payment(orderId: Long, paymentKey: String, tossOrderId: String, amount: Lo
     var failureCode: String? = null
         protected set
 
-    /** 같은 paymentKey로 승인을 다시 시도한다. 결과를 몰랐거나 거절됐던 시도다. */
-    fun retry() {
+    /** 마지막으로 승인을 시도한 시각. 결과를 모르는 승인을 정리할 때 이 시각으로 오래된 시도를 고른다. */
+    @Column(name = "attempted_at", nullable = false)
+    var attemptedAt: Instant = attemptedAt
+        protected set
+
+    /** 주문에 쓰이지 않았는데 승인된 결제다. 환불할 때까지 정리 작업이 다시 시도한다. */
+    @Column(name = "refund_required", nullable = false)
+    var refundRequired: Boolean = false
+        protected set
+
+    /** 같은 paymentKey로 승인을 [at]에 다시 시도한다. 결과를 몰랐거나 거절됐던 시도다. */
+    fun retry(at: Instant) {
         check(status == PaymentStatus.CONFIRMING || status == PaymentStatus.REJECTED) { "payment $id in $status cannot be retried" }
         status = PaymentStatus.CONFIRMING
         failureCode = null
+        attemptedAt = at
     }
 
     fun approve(method: String, approvedAt: Instant, receiptUrl: String?) {
@@ -69,6 +80,12 @@ class Payment(orderId: Long, paymentKey: String, tossOrderId: String, amount: Lo
         this.method = method
         this.approvedAt = approvedAt
         this.receiptUrl = receiptUrl
+    }
+
+    /** 이미 취소되었거나 다른 결제로 끝난 주문의 결제가 승인되었다. 돈만 빠져나가지 않게 환불해야 한다. */
+    fun requireRefund() {
+        check(status == PaymentStatus.DONE) { "payment $id in $status cannot need a refund" }
+        refundRequired = true
     }
 
     /** 토스에서 전액 취소(환불)했다. 결제 정보는 그대로 남는다. */
