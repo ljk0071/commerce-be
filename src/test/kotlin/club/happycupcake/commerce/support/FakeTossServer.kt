@@ -1,0 +1,143 @@
+package club.happycupcake.commerce.support
+
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import org.springframework.beans.factory.DisposableBean
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.context.annotation.Bean
+import org.springframework.test.context.DynamicPropertyRegistrar
+import tools.jackson.databind.json.JsonMapper
+
+/**
+ * 토스페이먼츠 코어 API를 흉내 내는 HTTP 서버. 네트워크를 쓰지 않고 실제 HTTP로 응답하므로 타임아웃과 5xx도 시험할 수 있다.
+ * paymentKey 접두사로 결과를 고른다.
+ *
+ * | 접두사        | 승인(confirm)                                   | 조회(GET)                 |
+ * |---------------|-------------------------------------------------|---------------------------|
+ * | `fail_`       | 400 `REJECT_CARD_PAYMENT`                       | 404                       |
+ * | `vbank_`      | 200, `WAITING_FOR_DEPOSIT`                       | 그 결제                   |
+ * | `slow_`       | 승인은 되지만 읽기 타임아웃보다 늦게 답한다      | `DONE`                    |
+ * | `down_`       | 500                                             | 404 `NOT_FOUND_PAYMENT`   |
+ * | `blackhole_`  | 500                                             | 500                       |
+ * | 그 밖         | 200, `DONE`, 카드                                | 그 결제                   |
+ */
+class FakeTossServer : DisposableBean {
+
+    data class Recorded(val method: String, val path: String, val authorization: String?, val idempotencyKey: String?, val body: Map<String, Any?>)
+
+    private val json = JsonMapper.builder().build()
+    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    private val payments = ConcurrentHashMap<String, Map<String, Any?>>()
+
+    /** 받은 요청. 테스트마다 다른 paymentKey를 쓰므로 [requestsFor]로 걸러 본다. */
+    val requests: MutableList<Recorded> = CopyOnWriteArrayList()
+
+    val baseUrl: String
+        get() = "http://127.0.0.1:${server.address.port}"
+
+    init {
+        server.executor = Executors.newVirtualThreadPerTaskExecutor()
+        server.createContext("/") { exchange -> exchange.use { handle(it) } }
+        server.start()
+    }
+
+    fun requestsFor(paymentKey: String): List<Recorded> = requests.filter { paymentKey in it.path || it.body["paymentKey"] == paymentKey }
+
+    private fun handle(exchange: HttpExchange) {
+        val path = exchange.requestURI.path
+        val body = exchange.requestBody.readAllBytes().takeIf { it.isNotEmpty() }?.let { json.readValue(it, Map::class.java) as Map<String, Any?> }.orEmpty()
+        requests += Recorded(exchange.requestMethod, path, exchange.requestHeaders.getFirst("Authorization"), exchange.requestHeaders.getFirst("Idempotency-Key"), body)
+        when {
+            exchange.requestMethod == "POST" && path == "/v1/payments/confirm" -> confirm(exchange, body)
+            exchange.requestMethod == "POST" && path.endsWith("/cancel") -> cancel(exchange, path.removePrefix("/v1/payments/").removeSuffix("/cancel"))
+            exchange.requestMethod == "GET" && path.startsWith("/v1/payments/") -> lookUp(exchange, path.removePrefix("/v1/payments/"))
+            else -> respond(exchange, 404, mapOf("code" to "NOT_FOUND", "message" to "없는 API"))
+        }
+    }
+
+    private fun confirm(exchange: HttpExchange, body: Map<String, Any?>) {
+        val paymentKey = body["paymentKey"] as String
+        when {
+            paymentKey.startsWith("fail_") ->
+                respond(exchange, 400, mapOf("code" to "REJECT_CARD_PAYMENT", "message" to "한도초과 혹은 잔액부족으로 결제에 실패했습니다."))
+            paymentKey.startsWith("down_") || paymentKey.startsWith("blackhole_") ->
+                respond(exchange, 500, mapOf("code" to "FAILED_INTERNAL_SYSTEM_PROCESSING", "message" to "내부 시스템 처리 작업이 실패했습니다."))
+            else -> {
+                val waiting = paymentKey.startsWith("vbank_")
+                val payment =
+                    mapOf(
+                        "paymentKey" to paymentKey,
+                        "orderId" to body["orderId"],
+                        "status" to if (waiting) "WAITING_FOR_DEPOSIT" else "DONE",
+                        "totalAmount" to body["amount"],
+                        "method" to if (waiting) "가상계좌" else "카드",
+                        "approvedAt" to OffsetDateTime.now(ZoneOffset.ofHours(9)).withNano(0).toString(),
+                        "receipt" to mapOf("url" to "https://dashboard.tosspayments.com/receipt/redirection?transactionId=$paymentKey"),
+                    )
+                payments[paymentKey] = payment
+                if (paymentKey.startsWith("slow_")) Thread.sleep(SLOW_MILLIS)
+                respond(exchange, 200, payment)
+            }
+        }
+    }
+
+    private fun lookUp(exchange: HttpExchange, paymentKey: String) {
+        val payment = payments[paymentKey]
+        when {
+            paymentKey.startsWith("blackhole_") -> respond(exchange, 500, mapOf("code" to "FAILED_INTERNAL_SYSTEM_PROCESSING", "message" to "내부 시스템 처리 작업이 실패했습니다."))
+            payment == null -> respond(exchange, 404, mapOf("code" to "NOT_FOUND_PAYMENT", "message" to "존재하지 않는 결제 정보 입니다."))
+            else -> respond(exchange, 200, payment)
+        }
+    }
+
+    private fun cancel(exchange: HttpExchange, paymentKey: String) {
+        val payment = payments[paymentKey] ?: return respond(exchange, 404, mapOf("code" to "NOT_FOUND_PAYMENT", "message" to "존재하지 않는 결제 정보 입니다."))
+        if (payment["status"] == "CANCELED") {
+            return respond(exchange, 400, mapOf("code" to "ALREADY_CANCELED_PAYMENT", "message" to "이미 취소된 결제 입니다."))
+        }
+        val cancelled = payment + ("status" to "CANCELED")
+        payments[paymentKey] = cancelled
+        respond(exchange, 200, cancelled)
+    }
+
+    private fun respond(exchange: HttpExchange, status: Int, body: Any) {
+        val bytes = json.writeValueAsBytes(body)
+        exchange.responseHeaders.add("Content-Type", "application/json")
+        runCatching {
+            exchange.sendResponseHeaders(status, bytes.size.toLong())
+            exchange.responseBody.write(bytes)
+        }
+    }
+
+    override fun destroy() = server.stop(0)
+
+    companion object {
+        /** 테스트의 읽기 타임아웃([FakeTossConfiguration])보다 길다. */
+        const val SLOW_MILLIS = 1_500L
+        const val CLIENT_KEY = "test_gck_fake_client_key"
+        const val SECRET_KEY = "test_gsk_fake_secret_key"
+    }
+}
+
+/** [FakeTossServer]를 띄우고 토스 클라이언트가 그쪽을 부르게 한다. 읽기 타임아웃을 짧게 둔다. */
+@TestConfiguration(proxyBeanMethods = false)
+class FakeTossConfiguration {
+
+    @Bean
+    fun fakeTossServer() = FakeTossServer()
+
+    @Bean
+    fun fakeTossProperties(server: FakeTossServer) =
+        DynamicPropertyRegistrar { registry ->
+            registry.add("spring.http.serviceclient.toss.base-url", server::baseUrl)
+            registry.add("spring.http.serviceclient.toss.read-timeout") { "500ms" }
+            registry.add("toss.client-key") { FakeTossServer.CLIENT_KEY }
+            registry.add("toss.secret-key") { FakeTossServer.SECRET_KEY }
+        }
+}
