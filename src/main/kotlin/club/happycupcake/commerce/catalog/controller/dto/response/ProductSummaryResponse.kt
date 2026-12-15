@@ -3,6 +3,7 @@ package club.happycupcake.commerce.catalog.controller.dto.response
 import club.happycupcake.commerce.catalog.CatalogConstraints
 import club.happycupcake.commerce.common.controller.dto.response.Image
 import club.happycupcake.commerce.common.controller.dto.response.Money
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import jakarta.validation.Valid
 import jakarta.validation.constraints.Max
@@ -48,11 +49,13 @@ data class ProductSummaryResponse(
     val category: CategoryResponse,
     @field:Valid
     @param:JsonProperty("listPrice")
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
     @get:JsonProperty("listPrice")
     val listPrice: Money? = null,
     @get:Min(value = CatalogConstraints.ProductSummaryResponse.DISCOUNT_RATE_MINIMUM)
     @get:Max(value = CatalogConstraints.ProductSummaryResponse.DISCOUNT_RATE_MAXIMUM)
     @param:JsonProperty("discountRate")
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
     @get:JsonProperty("discountRate")
     val discountRate: Int? = null,
 )

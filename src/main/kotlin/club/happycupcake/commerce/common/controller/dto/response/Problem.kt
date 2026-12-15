@@ -1,5 +1,6 @@
 package club.happycupcake.commerce.common.controller.dto.response
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import jakarta.validation.Valid
 
@@ -29,11 +30,21 @@ data class Problem(
     @param:JsonProperty("code", required = true)
     @get:JsonProperty("code", required = true)
     val code: ErrorCode,
-    @param:JsonProperty("detail") @get:JsonProperty("detail") val detail: String? = null,
-    @param:JsonProperty("instance") @get:JsonProperty("instance") val instance: String? = null,
-    @param:JsonProperty("tossCode") @get:JsonProperty("tossCode") val tossCode: String? = null,
+    @param:JsonProperty("detail")
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    @get:JsonProperty("detail")
+    val detail: String? = null,
+    @param:JsonProperty("instance")
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    @get:JsonProperty("instance")
+    val instance: String? = null,
+    @param:JsonProperty("tossCode")
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    @get:JsonProperty("tossCode")
+    val tossCode: String? = null,
     @field:Valid
     @param:JsonProperty("errors")
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
     @get:JsonProperty("errors")
     val errors: List<FieldError>? = null,
 )
