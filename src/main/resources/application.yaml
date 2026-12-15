@@ -18,6 +18,8 @@ spring:
     properties:
       jakarta.persistence.schema-generation.database.action: validate
       hibernate:
+        # 목록의 지연 로딩(상품 사진 등)을 한 번에 IN 쿼리로 읽는다.
+        default_batch_fetch_size: 100
         jdbc:
           time_zone: UTC
         query:

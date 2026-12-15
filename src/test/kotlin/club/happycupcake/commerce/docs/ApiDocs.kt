@@ -71,5 +71,57 @@ object ApiDocs {
                 fieldWithPath("errors[].field").type(JsonFieldType.STRING).description("잘못된 요청 필드"),
                 fieldWithPath("errors[].message").type(JsonFieldType.STRING).description("그 필드의 오류 설명"),
             )
-}
 
+    fun moneyFields(path: String, description: String): Array<FieldDescriptor> =
+        arrayOf(
+            fieldWithPath("$path.amount").type(JsonFieldType.NUMBER).description("$description. 원 단위 정수"),
+            fieldWithPath("$path.currency").type(JsonFieldType.STRING).description("항상 `KRW`"),
+        )
+
+    /** 할인 중일 때만 오는 정가와 할인율. 할인하지 않으면 필드가 없다(null이 아니다). */
+    fun listPriceFields(prefix: String): Array<FieldDescriptor> =
+        arrayOf(
+            fieldWithPath("${prefix}listPrice").type(JsonFieldType.OBJECT).description("정가. 할인 중일 때만 있고 price보다 크다").optional(),
+            fieldWithPath("${prefix}listPrice.amount").type(JsonFieldType.NUMBER).description("정가. 원 단위 정수").optional(),
+            fieldWithPath("${prefix}listPrice.currency").type(JsonFieldType.STRING).description("항상 `KRW`").optional(),
+            fieldWithPath("${prefix}discountRate").type(JsonFieldType.NUMBER)
+                .description("할인율(%), 1에서 99. `floor((listPrice - price) * 100 / listPrice)`. 프론트엔드는 다시 계산하지 않는다")
+                .optional(),
+        )
+
+    fun imageFields(path: String): Array<FieldDescriptor> =
+        arrayOf(
+            fieldWithPath("$path.url").type(JsonFieldType.STRING).description("사진 주소"),
+            fieldWithPath("$path.alt").type(JsonFieldType.STRING).description("대체 텍스트. 장식 사진이면 빈 문자열"),
+            fieldWithPath("$path.width").type(JsonFieldType.NUMBER).description("너비(px)"),
+            fieldWithPath("$path.height").type(JsonFieldType.NUMBER).description("높이(px)"),
+        )
+
+    fun categoryFields(prefix: String): Array<FieldDescriptor> =
+        arrayOf(
+            fieldWithPath("${prefix}id").type(JsonFieldType.NUMBER).description("카테고리 id"),
+            fieldWithPath("${prefix}slug").type(JsonFieldType.STRING).description("상품 목록 `category` 필터에 쓰는 값"),
+            fieldWithPath("${prefix}name").type(JsonFieldType.STRING).description("카테고리 이름"),
+        )
+
+    fun productSummaryFields(prefix: String): Array<FieldDescriptor> =
+        arrayOf(
+            fieldWithPath("${prefix}id").type(JsonFieldType.NUMBER).description("상품 id"),
+            fieldWithPath("${prefix}brand").type(JsonFieldType.STRING).description("브랜드 이름"),
+            fieldWithPath("${prefix}name").type(JsonFieldType.STRING).description("상품명"),
+            *moneyFields("${prefix}price", "지금 파는 가격. 할인 중이면 할인가"),
+            *listPriceFields(prefix),
+            *imageFields("${prefix}thumbnail"),
+            fieldWithPath("${prefix}stockStatus").type(JsonFieldType.STRING).description("`IN_STOCK` 10개 이상, `LOW_STOCK` 1~9개, `SOLD_OUT` 0개"),
+            *categoryFields("${prefix}category."),
+        )
+
+    /** Spring Data `PagedModel`의 페이지 정보. */
+    fun pageFields(): Array<FieldDescriptor> =
+        arrayOf(
+            fieldWithPath("page.size").type(JsonFieldType.NUMBER).description("페이지 크기"),
+            fieldWithPath("page.number").type(JsonFieldType.NUMBER).description("페이지 번호. 0부터"),
+            fieldWithPath("page.totalElements").type(JsonFieldType.NUMBER).description("전체 개수"),
+            fieldWithPath("page.totalPages").type(JsonFieldType.NUMBER).description("전체 페이지 수"),
+        )
+}

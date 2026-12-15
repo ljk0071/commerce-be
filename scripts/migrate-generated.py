@@ -81,6 +81,11 @@ def tidy(text):
         body = re.sub(r"(\S)\s*$", r"\1,", body.rstrip()) if not body.rstrip().endswith(",") else body.rstrip()
         return m.group(1) + body + "\n)"
     text = re.sub(r"(data class \w+\(\n)(.*?)\n\)", params, text, flags=re.S)
+    # A property outside the schema's required list is left out of the JSON when it is null, as the contract
+    # asks of listPrice and discountRate. Required properties that may be null are still written as null.
+    if re.search(r'^\s*@get:JsonProperty\("\w+"\)$', text, flags=re.M):
+        text = re.sub(r'^(\s*)(@get:JsonProperty\("\w+"\))$', r"\1@get:JsonInclude(JsonInclude.Include.NON_NULL)\n\1\2", text, flags=re.M)
+        text = re.sub(r"^(package .*\n)", r"\1import com.fasterxml.jackson.annotation.JsonInclude\n", text, count=1, flags=re.M)
     header, _, rest = text.partition("\n/**") if "\n/**" in text else text.partition("\ndata class")
     imports = re.findall(r"^import ([\w.]+)$", text, flags=re.M)
     body = re.sub(r"^(package|import) .*$", "", text, flags=re.M)

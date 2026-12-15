@@ -1,6 +1,7 @@
 package club.happycupcake.commerce.orders.controller.dto.response
 
 import club.happycupcake.commerce.orders.OrdersConstraints
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
@@ -38,10 +39,12 @@ data class ShippingAddress(
     val address1: String,
     @get:Size(max = OrdersConstraints.ShippingAddress.ADDRESS2_MAX_LENGTH)
     @param:JsonProperty("address2")
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
     @get:JsonProperty("address2")
     val address2: String? = null,
     @get:Size(max = OrdersConstraints.ShippingAddress.MEMO_MAX_LENGTH)
     @param:JsonProperty("memo")
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
     @get:JsonProperty("memo")
     val memo: String? = null,
 )
