@@ -6,9 +6,12 @@ import club.happycupcake.commerce.common.controller.dto.response.Image
 import club.happycupcake.commerce.orders.controller.dto.response.OrderLineResponse
 import club.happycupcake.commerce.orders.controller.dto.response.OrderResponse
 import club.happycupcake.commerce.orders.controller.dto.response.OrderSummaryResponse
+import club.happycupcake.commerce.orders.controller.dto.response.PaymentSummaryResponse
 import club.happycupcake.commerce.orders.controller.dto.response.ShippingAddress
 import club.happycupcake.commerce.orders.domain.Order
 import club.happycupcake.commerce.orders.domain.OrderStatus
+import club.happycupcake.commerce.payments.domain.Payment
+import club.happycupcake.commerce.payments.domain.PaymentRepository
 import java.net.URI
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -18,7 +21,7 @@ import club.happycupcake.commerce.orders.controller.dto.response.OrderStatus as 
 
 /** 주문을 응답으로 바꾼다. 시각은 [OrderProperties.timeZone]의 오프셋을 붙인다. */
 @Component
-class OrderResponses(private val properties: OrderProperties) {
+class OrderResponses(private val properties: OrderProperties, private val paymentRepository: PaymentRepository) {
 
     fun toResponse(order: Order): OrderResponse =
         OrderResponse(
@@ -54,7 +57,7 @@ class OrderResponses(private val properties: OrderProperties) {
                         memo = it.memo,
                     )
                 },
-            payment = null,
+            payment = order.paidAt?.let { paymentRepository.findFirstByOrderIdAndApprovedAtIsNotNull(requireNotNull(order.id)) }?.let(::payment),
             allowedActions = order.status.allowedActions.map { OrderResponse.AllowedActions.valueOf(it.name) },
         )
 
@@ -72,6 +75,13 @@ class OrderResponses(private val properties: OrderProperties) {
     /** 사람이 읽는 주문번호. 만든 날짜와 id로 만든다. 예 `20261124-000123` */
     fun orderNumber(order: Order): String =
         "${DAY.format(requireNotNull(order.createdAt).atZone(properties.timeZone))}-${requireNotNull(order.id).toString().padStart(6, '0')}"
+
+    private fun payment(payment: Payment) =
+        PaymentSummaryResponse(
+            method = requireNotNull(payment.method),
+            approvedAt = time(requireNotNull(payment.approvedAt)),
+            receiptUrl = payment.receiptUrl?.let(URI::create),
+        )
 
     private fun time(instant: Instant): OffsetDateTime = instant.atZone(properties.timeZone).toOffsetDateTime()
 

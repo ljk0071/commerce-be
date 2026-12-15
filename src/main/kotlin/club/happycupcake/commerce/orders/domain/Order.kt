@@ -78,6 +78,16 @@ class Order(
     var cancelledAt: Instant? = null
         protected set
 
+    /** 결제 기한 안에서 [OrderAction.PAY]를 허용하는 상태일 때만 결제할 수 있다. */
+    fun isPayable(now: Instant): Boolean = status.allows(OrderAction.PAY) && paymentDueAt.isAfter(now)
+
+    /** 토스 승인이 끝났다. */
+    fun markPaid(at: Instant) {
+        check(status.allows(OrderAction.PAY)) { "order $id in $status cannot be paid" }
+        status = OrderStatus.PAID
+        paidAt = at
+    }
+
     /** [OrderAction.CANCEL]을 허용하는 상태에서만 부른다. 재고를 돌려주는 일은 부르는 쪽이 같은 트랜잭션에서 한다. */
     fun cancel(at: Instant) {
         check(status.allows(OrderAction.CANCEL)) { "order $id in $status cannot be cancelled" }

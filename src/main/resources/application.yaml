@@ -34,6 +34,14 @@ spring:
   flyway:
     locations: classpath:db/migration
 
+  # 토스페이먼츠 API. 타임아웃이 나면 승인 여부를 모르는 것으로 보고 다시 보내거나 조회한다(BACKEND_GUIDE "타임아웃과 응답을 못 받은 승인").
+  http:
+    serviceclient:
+      toss:
+        base-url: https://api.tosspayments.com
+        connect-timeout: 3s
+        read-timeout: 10s
+
   data:
     web:
       pageable:
@@ -84,3 +92,9 @@ server:
   error:
     whitelabel:
       enabled: false
+
+# 토스페이먼츠 결제위젯 키("주문서형, 결제창형 연동 키"). 값은 환경 변수로만 받는다. 시크릿 키는 응답, 로그, 저장소에 넣지 않는다.
+# 계약 전 개발에는 BACKEND_GUIDE "키"의 문서용 공개 테스트 키를 환경 변수로 넣어 쓸 수 있다.
+toss:
+  client-key: ${TOSS_CLIENT_KEY:}
+  secret-key: ${TOSS_SECRET_KEY:}

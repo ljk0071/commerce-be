@@ -1,0 +1,319 @@
+package club.happycupcake.commerce.payments
+
+import club.happycupcake.commerce.TestcontainersConfiguration
+import club.happycupcake.commerce.catalog.CatalogTestData
+import club.happycupcake.commerce.orders.controller.dto.request.ConfirmPaymentRequest
+import club.happycupcake.commerce.payments.service.PaymentService
+import club.happycupcake.commerce.payments.toss.TossPayments
+import club.happycupcake.commerce.support.FakeTossConfiguration
+import club.happycupcake.commerce.support.FakeTossServer
+import club.happycupcake.commerce.support.SignedIn
+import club.happycupcake.commerce.support.TestUsers
+import club.happycupcake.commerce.support.signedIn
+import com.jayway.jsonpath.JsonPath
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.context.annotation.Import
+import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.web.servlet.assertj.MockMvcTester
+import org.springframework.test.web.servlet.assertj.MvcTestResult
+
+/** 토스페이먼츠 결제. 규칙은 BACKEND_GUIDE "토스페이먼츠 결제"를 따른다. 토스는 [FakeTossServer]가 흉내 낸다. */
+@SpringBootTest
+@AutoConfigureMockMvc
+@Import(TestcontainersConfiguration::class, CatalogTestData::class, TestUsers::class, FakeTossConfiguration::class)
+class PaymentApiTest(
+    @Autowired private val mvc: MockMvcTester,
+    @Autowired private val data: CatalogTestData,
+    @Autowired private val users: TestUsers,
+    @Autowired private val toss: FakeTossServer,
+    @Autowired private val paymentService: PaymentService,
+    @Autowired private val jdbc: JdbcTemplate,
+) {
+
+    /** 주문 하나와 결제창에 넘길 값. */
+    private data class Placed(val user: SignedIn, val orderId: Long, val tossOrderId: String, val amount: Long)
+
+    @Test
+    fun `결제창 값은 주문에서 만들고 customerKey는 사용자마다 같다`() {
+        val placed = place(names = listOf("울 코트", "니트 머플러", "양말"))
+
+        val first = checkout(placed)
+        val again = checkout(placed)
+
+        assertThat(first).hasStatus(HttpStatus.OK)
+        val body = first.response.contentAsString
+        assertThat(JsonPath.read<String>(body, "$.clientKey")).isEqualTo(FakeTossServer.CLIENT_KEY)
+        assertThat(JsonPath.read<String>(body, "$.orderName")).isEqualTo("울 코트 외 2건")
+        assertThat(JsonPath.read<String>(body, "$.tossOrderId")).matches("^[A-Za-z0-9_-]{6,64}$").isEqualTo(placed.tossOrderId)
+        assertThat(JsonPath.read<Number>(body, "$.amount.amount").toLong()).isEqualTo(placed.amount)
+        assertThat(JsonPath.read<String>(body, "$.customerName")).isEqualTo("회원")
+        assertThat(JsonPath.read<String>(body, "$.customerEmail")).endsWith("@example.com")
+        val customerKey = JsonPath.read<String>(body, "$.customerKey")
+        assertThat(UUID.fromString(customerKey)).isNotNull()
+        assertThat(JsonPath.read<String>(again.response.contentAsString, "$.customerKey")).isEqualTo(customerKey)
+        assertThat(body).doesNotContain(FakeTossServer.SECRET_KEY)
+    }
+
+    @Test
+    fun `취소했거나 기한이 지난 주문은 결제창을 열 수 없다`() {
+        val cancelled = place()
+        assertThat(mvc.post().uri("/api/v1/orders/{id}/cancel", cancelled.orderId).signedIn(cancelled.user).exchange()).hasStatus(HttpStatus.OK)
+        val expired = place()
+        jdbc.update("update orders set payment_due_at = now() - interval '1 second' where id = ?", expired.orderId)
+
+        for ((placed, detail) in listOf(cancelled to "취소된 주문은 결제할 수 없습니다.", expired to "결제 기한이 지난 주문은 결제할 수 없습니다.")) {
+            val result = checkout(placed)
+            assertThat(result).hasStatus(HttpStatus.CONFLICT)
+            assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("ORDER_NOT_PAYABLE")
+            assertThat(result).bodyJson().extractingPath("$.detail").isEqualTo(detail)
+        }
+    }
+
+    @Test
+    fun `승인되면 PAID가 되고 결제 정보를 준다`() {
+        val placed = place()
+        val paymentKey = "pay_${UUID.randomUUID()}"
+
+        val result = confirm(placed, paymentKey)
+
+        assertThat(result).hasStatus(HttpStatus.OK)
+        val json = assertThat(result).bodyJson()
+        json.extractingPath("$.status").isEqualTo("PAID")
+        json.extractingPath("$.allowedActions").asArray().containsExactly("CANCEL")
+        json.extractingPath("$.paymentDueAt").isNull()
+        json.extractingPath("$.paidAt").isNotNull()
+        json.extractingPath("$.payment.method").isEqualTo("카드")
+        json.extractingPath("$.payment.approvedAt").isNotNull()
+        json.extractingPath("$.payment.receiptUrl").asString().startsWith("https://dashboard.tosspayments.com/")
+
+        val sent = toss.requestsFor(paymentKey).single()
+        assertThat(sent.path).isEqualTo("/v1/payments/confirm")
+        assertThat(sent.authorization).isEqualTo("Basic " + Base64.getEncoder().encodeToString("${FakeTossServer.SECRET_KEY}:".toByteArray()))
+        assertThat(sent.idempotencyKey).isEqualTo(TossPayments.idempotencyKey("confirm", paymentKey))
+        assertThat(sent.body).containsEntry("orderId", placed.tossOrderId).containsEntry("paymentKey", paymentKey)
+        assertThat((sent.body["amount"] as Number).toLong()).isEqualTo(placed.amount)
+        assertThat(get(placed)).bodyJson().extractingPath("$.payment.method").isEqualTo("카드")
+    }
+
+    @Test
+    fun `같은 키로 다시 보내거나 새 키로 같은 paymentKey를 보내도 토스를 다시 부르지 않고 200이다`() {
+        val placed = place()
+        val paymentKey = "pay_${UUID.randomUUID()}"
+        val key = UUID.randomUUID()
+
+        assertThat(confirm(placed, paymentKey, key)).hasStatus(HttpStatus.OK)
+        assertThat(confirm(placed, paymentKey, key)).hasStatus(HttpStatus.OK)
+        assertThat(confirm(placed, paymentKey)).hasStatus(HttpStatus.OK)
+
+        assertThat(toss.requestsFor(paymentKey)).hasSize(1)
+    }
+
+    @Test
+    fun `같은 키를 다른 본문에 쓰면 422이고, 결제한 주문을 다른 paymentKey로 결제하면 409다`() {
+        val placed = place()
+        val key = UUID.randomUUID()
+        assertThat(confirm(placed, "pay_${UUID.randomUUID()}", key)).hasStatus(HttpStatus.OK)
+
+        val reused = confirm(placed, "pay_${UUID.randomUUID()}", key)
+        assertThat(reused).hasStatus(HttpStatus.UNPROCESSABLE_CONTENT)
+        assertThat(reused).bodyJson().extractingPath("$.code").isEqualTo("IDEMPOTENCY_KEY_REUSED")
+
+        val paidAgain = confirm(placed, "pay_${UUID.randomUUID()}")
+        assertThat(paidAgain).hasStatus(HttpStatus.CONFLICT)
+        assertThat(paidAgain).bodyJson().extractingPath("$.code").isEqualTo("ORDER_NOT_PAYABLE")
+        assertThat(paidAgain).bodyJson().extractingPath("$.detail").isEqualTo("결제가 끝난 주문은 결제할 수 없습니다.")
+    }
+
+    @Test
+    fun `금액이나 tossOrderId가 주문과 다르면 토스를 부르지 않고 422다`() {
+        val placed = place()
+        val paymentKey = "pay_${UUID.randomUUID()}"
+
+        val amount = confirm(placed.copy(amount = placed.amount - 1), paymentKey)
+        val orderId = confirm(placed.copy(tossOrderId = "20261216-someoneelse"), paymentKey)
+
+        for (result in listOf(amount, orderId)) {
+            assertThat(result).hasStatus(HttpStatus.UNPROCESSABLE_CONTENT)
+            assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("PAYMENT_AMOUNT_MISMATCH")
+        }
+        assertThat(toss.requestsFor(paymentKey)).isEmpty()
+        assertThat(get(placed)).bodyJson().extractingPath("$.status").isEqualTo("PENDING_PAYMENT")
+    }
+
+    @Test
+    fun `토스가 거절하면 409 PAYMENT_REJECTED와 tossCode이고, 실패한 키로 다른 결제를 다시 보낼 수 있다`() {
+        val placed = place()
+        val key = UUID.randomUUID()
+        val failed = "fail_${UUID.randomUUID()}"
+
+        val result = confirm(placed, failed, key)
+
+        assertThat(result).hasStatus(HttpStatus.CONFLICT)
+        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("PAYMENT_REJECTED")
+        assertThat(result).bodyJson().extractingPath("$.tossCode").isEqualTo("REJECT_CARD_PAYMENT")
+        assertThat(result).bodyJson().extractingPath("$.detail").isEqualTo("한도초과 혹은 잔액부족으로 결제에 실패했습니다.")
+        assertThat(get(placed)).bodyJson().extractingPath("$.status").isEqualTo("PENDING_PAYMENT")
+        assertThat(paymentStatus(failed)).isEqualTo("REJECTED")
+
+        assertThat(confirm(placed, "pay_${UUID.randomUUID()}", key)).hasStatus(HttpStatus.OK)
+    }
+
+    @Test
+    fun `입금을 기다리는 결제는 토스에서 바로 취소하고 409 PAYMENT_REJECTED다`() {
+        val placed = place()
+        val paymentKey = "vbank_${UUID.randomUUID()}"
+
+        val result = confirm(placed, paymentKey)
+
+        assertThat(result).hasStatus(HttpStatus.CONFLICT)
+        assertThat(result).bodyJson().extractingPath("$.tossCode").isEqualTo("WAITING_FOR_DEPOSIT")
+        val cancel = toss.requestsFor(paymentKey).single { it.path.endsWith("/cancel") }
+        assertThat(cancel.idempotencyKey).isEqualTo(TossPayments.idempotencyKey("cancel", paymentKey))
+        assertThat(get(placed)).bodyJson().extractingPath("$.status").isEqualTo("PENDING_PAYMENT")
+    }
+
+    @Test
+    fun `응답이 늦어 타임아웃이 나면 같은 키로 다시 보내고 조회해 승인된 것을 확인한다`() {
+        val placed = place()
+        val paymentKey = "slow_${UUID.randomUUID()}"
+
+        val result = confirm(placed, paymentKey)
+
+        assertThat(result).hasStatus(HttpStatus.OK)
+        assertThat(result).bodyJson().extractingPath("$.status").isEqualTo("PAID")
+        val confirms = toss.requestsFor(paymentKey).filter { it.path == "/v1/payments/confirm" }
+        assertThat(confirms).hasSize(2).extracting<String?> { it.idempotencyKey }.containsOnly(TossPayments.idempotencyKey("confirm", paymentKey))
+        assertThat(toss.requestsFor(paymentKey)).anyMatch { it.method == "GET" }
+        assertThat(paymentStatus(paymentKey)).isEqualTo("DONE")
+    }
+
+    @Test
+    fun `토스 5xx 뒤 조회에 결제가 없으면 거절로 보고 주문은 결제 대기로 남는다`() {
+        val placed = place()
+        val paymentKey = "down_${UUID.randomUUID()}"
+
+        val result = confirm(placed, paymentKey)
+
+        assertThat(result).hasStatus(HttpStatus.CONFLICT)
+        assertThat(result).bodyJson().extractingPath("$.tossCode").isEqualTo("NOT_FOUND_PAYMENT")
+        assertThat(get(placed)).bodyJson().extractingPath("$.status").isEqualTo("PENDING_PAYMENT")
+    }
+
+    @Test
+    fun `다시 보내고 조회해도 결과를 모르면 500이고 승인 시도는 CONFIRMING으로 남고 키는 남지 않는다`() {
+        val placed = place()
+        val paymentKey = "blackhole_${UUID.randomUUID()}"
+        val key = UUID.randomUUID()
+
+        val result = confirm(placed, paymentKey, key)
+
+        assertThat(result).hasStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("INTERNAL_ERROR")
+        assertThat(paymentStatus(paymentKey)).isEqualTo("CONFIRMING")
+        assertThat(jdbc.queryForObject("select count(*) from idempotency_record where idempotency_key = ?", Int::class.java, key)).isZero()
+    }
+
+    @Test
+    fun `기한이 지난 주문은 토스를 부르지 않고 409이고, 남의 주문은 404다`() {
+        val expired = place()
+        jdbc.update("update orders set payment_due_at = now() - interval '1 second' where id = ?", expired.orderId)
+        val paymentKey = "pay_${UUID.randomUUID()}"
+
+        val result = confirm(expired, paymentKey)
+        assertThat(result).hasStatus(HttpStatus.CONFLICT)
+        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("ORDER_NOT_PAYABLE")
+        assertThat(toss.requestsFor(paymentKey)).isEmpty()
+
+        val placed = place()
+        assertThat(confirm(placed.copy(user = users.signUp()), "pay_${UUID.randomUUID()}")).hasStatus(HttpStatus.NOT_FOUND)
+        assertThat(checkout(placed.copy(user = users.signUp()))).hasStatus(HttpStatus.NOT_FOUND)
+    }
+
+    @Test
+    fun `Idempotency-Key가 없거나 본문이 형식에 맞지 않으면 400이다`() {
+        val placed = place()
+        val missing = mvc.post().uri("/api/v1/orders/{id}/payment/confirm", placed.orderId).signedIn(placed.user)
+            .contentType(MediaType.APPLICATION_JSON).content(body("pay_x", placed.tossOrderId, placed.amount)).exchange()
+        assertThat(missing).hasStatus(HttpStatus.BAD_REQUEST)
+        assertThat(missing).bodyJson().extractingPath("$.errors[0].field").isEqualTo("Idempotency-Key")
+
+        val cases = listOf(
+            "paymentKey" to body("", placed.tossOrderId, placed.amount),
+            "paymentKey" to body("k".repeat(201), placed.tossOrderId, placed.amount),
+            "tossOrderId" to body("pay_x", "bad id!", placed.amount),
+            "amount" to body("pay_x", placed.tossOrderId, -1),
+        )
+        for ((field, content) in cases) {
+            val result = mvc.post().uri("/api/v1/orders/{id}/payment/confirm", placed.orderId).signedIn(placed.user)
+                .header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON).content(content).exchange()
+            assertThat(result).describedAs(content).hasStatus(HttpStatus.BAD_REQUEST)
+            assertThat(result).describedAs(content).bodyJson().extractingPath("$.errors[0].field").isEqualTo(field)
+        }
+    }
+
+    @Test
+    fun `같은 결제를 동시에 여러 번 승인해도 토스는 한 번만 부른다`() {
+        val placed = place()
+        val paymentKey = "pay_${UUID.randomUUID()}"
+        val request = ConfirmPaymentRequest(paymentKey = paymentKey, tossOrderId = placed.tossOrderId, amount = placed.amount)
+
+        val pool = Executors.newFixedThreadPool(4)
+        try {
+            pool.invokeAll((1..4).map { Callable { paymentService.confirm(placed.user.userId, placed.orderId, UUID.randomUUID(), request) } })
+                .forEach { assertThat(it.get().status.value).isEqualTo("PAID") }
+        } finally {
+            pool.shutdown()
+        }
+
+        assertThat(toss.requestsFor(paymentKey)).hasSize(1)
+    }
+
+    private fun place(names: List<String> = listOf("울 코트")): Placed {
+        val user = users.signUp()
+        val category = data.category()
+        for (name in names) {
+            val product = data.product(category, name = name, price = 20_000)
+            assertThat(
+                mvc.put().uri("/api/v1/cart/items/{id}", product.id).signedIn(user)
+                    .contentType(MediaType.APPLICATION_JSON).content("""{"quantity":1}""").exchange(),
+            ).hasStatus(HttpStatus.OK)
+        }
+        val order = mvc.post().uri("/api/v1/orders").signedIn(user).header("Idempotency-Key", UUID.randomUUID().toString())
+            .contentType(MediaType.APPLICATION_JSON).content(ADDRESS_BODY).exchange()
+        assertThat(order).hasStatus(HttpStatus.CREATED)
+        val orderBody = order.response.contentAsString
+        val orderId = JsonPath.read<Number>(orderBody, "$.id").toLong()
+        val tossOrderId = jdbc.queryForObject("select toss_order_id from orders where id = ?", String::class.java, orderId)!!
+        return Placed(user, orderId, tossOrderId, JsonPath.read<Number>(orderBody, "$.total.amount").toLong())
+    }
+
+    private fun checkout(placed: Placed): MvcTestResult =
+        mvc.post().uri("/api/v1/orders/{id}/payment/checkout", placed.orderId).signedIn(placed.user).exchange()
+
+    private fun confirm(placed: Placed, paymentKey: String, key: UUID = UUID.randomUUID()): MvcTestResult =
+        mvc.post().uri("/api/v1/orders/{id}/payment/confirm", placed.orderId).signedIn(placed.user).header("Idempotency-Key", key.toString())
+            .contentType(MediaType.APPLICATION_JSON).content(body(paymentKey, placed.tossOrderId, placed.amount)).exchange()
+
+    private fun get(placed: Placed): MvcTestResult = mvc.get().uri("/api/v1/orders/{id}", placed.orderId).signedIn(placed.user).exchange()
+
+    private fun paymentStatus(paymentKey: String): String? =
+        jdbc.queryForList("select status from payments where payment_key = ?", String::class.java, paymentKey).singleOrNull()
+
+    private fun body(paymentKey: String, tossOrderId: String, amount: Long) =
+        """{"paymentKey":"$paymentKey","tossOrderId":"$tossOrderId","amount":$amount}"""
+
+    private companion object {
+        const val ADDRESS_BODY =
+            """{"shippingAddress":{"recipient":"김테스트","phone":"010-1234-5678","postalCode":"06236","address1":"서울시 강남구 테헤란로 1"}}"""
+    }
+}

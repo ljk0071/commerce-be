@@ -6,6 +6,7 @@ import jakarta.persistence.Entity
 import jakarta.persistence.Table
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.UUID
 import org.hibernate.annotations.SQLDelete
 import org.hibernate.envers.Audited
 import org.hibernate.envers.NotAudited
@@ -37,6 +38,11 @@ class User(email: String, name: String) : BaseEntity() {
     @Column(name = "name", nullable = false, length = 30)
     var name: String = name
         protected set
+
+    /** 토스페이먼츠 customerKey. 가입할 때 한 번 만들고 바꾸지 않는다. 추측할 수 없는 값이어야 해서 UUID다. */
+    @NotAudited
+    @Column(name = "customer_key", nullable = false, updatable = false)
+    val customerKey: UUID = UUID.randomUUID()
 
     /**
      * 비밀번호를 처음 정하거나 바꾼다. 해시와 바뀐 시각은 항상 함께 바뀐다.
