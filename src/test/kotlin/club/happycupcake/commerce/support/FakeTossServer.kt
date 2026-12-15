@@ -49,6 +49,20 @@ class FakeTossServer : DisposableBean {
         server.start()
     }
 
+    /** 토스 쪽에 이미 승인된 결제를 둔다. 응답을 받지 못한 승인을 흉내 낼 때 쓴다. */
+    fun approved(paymentKey: String, orderId: String, amount: Long) {
+        payments[paymentKey] =
+            mapOf(
+                "paymentKey" to paymentKey,
+                "orderId" to orderId,
+                "status" to "DONE",
+                "totalAmount" to amount,
+                "method" to "간편결제",
+                "approvedAt" to OffsetDateTime.now(ZoneOffset.ofHours(9)).withNano(0).toString(),
+                "receipt" to mapOf("url" to "https://dashboard.tosspayments.com/receipt/redirection?transactionId=$paymentKey"),
+            )
+    }
+
     fun requestsFor(paymentKey: String): List<Recorded> = requests.filter { paymentKey in it.path || it.body["paymentKey"] == paymentKey }
 
     private fun handle(exchange: HttpExchange) {
