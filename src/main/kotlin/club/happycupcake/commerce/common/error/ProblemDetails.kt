@@ -2,11 +2,14 @@ package club.happycupcake.commerce.common.error
 
 import club.happycupcake.commerce.common.controller.dto.response.ErrorCode
 import club.happycupcake.commerce.common.controller.dto.response.FieldError
+import java.net.URI
 import org.springframework.http.HttpStatus
 import org.springframework.http.ProblemDetail
 
 /** 모든 오류 응답 본문을 만드는 유일한 곳. 계약의 `Problem` 스키마(ProblemDetail + code, errors)를 만든다. */
 object ProblemDetails {
+
+    private val ABOUT_BLANK: URI = URI.create("about:blank")
 
     fun of(
         status: HttpStatus,
@@ -15,6 +18,8 @@ object ProblemDetails {
         errors: List<FieldError>? = null,
     ): ProblemDetail {
         val problem = ProblemDetail.forStatusAndDetail(status, detail)
+        // 계약은 type을 필수로 둔다. Spring 7은 type을 정하지 않으면 null로 두어 JSON에서 뺀다.
+        problem.type = ABOUT_BLANK
         problem.title = status.reasonPhrase
         problem.setProperty("code", code)
         if (errors != null) {

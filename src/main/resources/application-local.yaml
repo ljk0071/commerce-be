@@ -19,6 +19,10 @@ server:
       cookie:
         secure: false
 
+# http://localhost:8080/docs
+scalar:
+  enabled: true
+
 logging:
   level:
     org.hibernate.SQL: debug
