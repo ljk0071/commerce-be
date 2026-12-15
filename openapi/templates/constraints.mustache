@@ -1,0 +1,14 @@
+package {{modelPackage}}.constraints
+
+{{#models}}{{#model}}
+    object {{classname}}Constraints {
+    {{#vars}}{{#pattern}}    const val {{nameInSnakeCase}}_PATTERN = "{{{pattern}}}"
+    {{/pattern}}{{#minLength}}    const val {{nameInSnakeCase}}_MIN_LENGTH = {{minLength}}
+    {{/minLength}}{{#maxLength}}    const val {{nameInSnakeCase}}_MAX_LENGTH = {{maxLength}}
+    {{/maxLength}}{{#minItems}}    const val {{nameInSnakeCase}}_MIN_ITEMS = {{minItems}}
+    {{/minItems}}{{#maxItems}}    const val {{nameInSnakeCase}}_MAX_ITEMS = {{maxItems}}
+    {{/maxItems}}{{#minimum}}    const val {{nameInSnakeCase}}_MINIMUM = {{minimum}}L
+    {{/minimum}}{{#maximum}}    const val {{nameInSnakeCase}}_MAXIMUM = {{maximum}}L
+    {{/maximum}}{{/vars}}
+    }
+{{/model}}{{/models}}

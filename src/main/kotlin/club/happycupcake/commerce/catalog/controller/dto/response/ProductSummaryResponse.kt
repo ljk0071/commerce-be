@@ -1,0 +1,58 @@
+package club.happycupcake.commerce.catalog.controller.dto.response
+
+import club.happycupcake.commerce.catalog.CatalogConstraints
+import club.happycupcake.commerce.common.controller.dto.response.Image
+import club.happycupcake.commerce.common.controller.dto.response.Money
+import com.fasterxml.jackson.annotation.JsonProperty
+import jakarta.validation.Valid
+import jakarta.validation.constraints.Max
+import jakarta.validation.constraints.Min
+
+/**
+ * @param id
+ * @param brand 브랜드 이름. 상품명 위에 따로 표시한다
+ * @param name
+ * @param price 지금 파는 가격. 할인 중이면 할인가다
+ * @param thumbnail
+ * @param stockStatus
+ * @param category
+ * @param listPrice 정가. 할인 중일 때만 있고 price보다 크다
+ * @param discountRate 정가 대비 할인율(%). listPrice가 있을 때만 있다. 백엔드가 floor((listPrice - price) * 100 /
+ *   listPrice)로 계산하고 프론트엔드는 다시 계산하지 않는다
+ */
+data class ProductSummaryResponse(
+    @param:JsonProperty("id", required = true)
+    @get:JsonProperty("id", required = true)
+    val id: Long,
+    @param:JsonProperty("brand", required = true)
+    @get:JsonProperty("brand", required = true)
+    val brand: String,
+    @param:JsonProperty("name", required = true)
+    @get:JsonProperty("name", required = true)
+    val name: String,
+    @field:Valid
+    @param:JsonProperty("price", required = true)
+    @get:JsonProperty("price", required = true)
+    val price: Money,
+    @field:Valid
+    @param:JsonProperty("thumbnail", required = true)
+    @get:JsonProperty("thumbnail", required = true)
+    val thumbnail: Image,
+    @field:Valid
+    @param:JsonProperty("stockStatus", required = true)
+    @get:JsonProperty("stockStatus", required = true)
+    val stockStatus: StockStatus,
+    @field:Valid
+    @param:JsonProperty("category", required = true)
+    @get:JsonProperty("category", required = true)
+    val category: CategoryResponse,
+    @field:Valid
+    @param:JsonProperty("listPrice")
+    @get:JsonProperty("listPrice")
+    val listPrice: Money? = null,
+    @get:Min(value = CatalogConstraints.ProductSummaryResponse.DISCOUNT_RATE_MINIMUM)
+    @get:Max(value = CatalogConstraints.ProductSummaryResponse.DISCOUNT_RATE_MAXIMUM)
+    @param:JsonProperty("discountRate")
+    @get:JsonProperty("discountRate")
+    val discountRate: Int? = null,
+)

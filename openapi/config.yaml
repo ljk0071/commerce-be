@@ -1,0 +1,9 @@
+substituteGenericPagedModel: true
+annotationLibrary: none
+documentationProvider: none
+importMappings:
+  PagedModel: org.springframework.data.web.PagedModel
+files:
+  constraints.mustache:
+    templateType: Model
+    destinationFilename: Constraints.kt
