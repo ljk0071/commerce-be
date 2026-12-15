@@ -62,6 +62,8 @@ object ApiDocs {
             fieldWithPath("detail").type(JsonFieldType.STRING).description("사용자에게 보여 줄 수 있는 설명"),
             fieldWithPath("instance").type(JsonFieldType.STRING).description("요청 경로").optional(),
             fieldWithPath("code").type(JsonFieldType.STRING).description("오류 코드. 클라이언트는 이 값으로 분기한다"),
+            // OpenAPI에는 같은 이름의 스키마가 하나만 남으므로 Problem을 쓰는 모든 문서가 이 선택 필드를 같이 적는다.
+            fieldWithPath("tossCode").type(JsonFieldType.STRING).description("`PAYMENT_REJECTED`일 때만. 토스 오류 코드. 예 `REJECT_CARD_PAYMENT`").optional(),
         )
 
     /** `VALIDATION_FAILED`의 필드별 오류. */
@@ -155,6 +157,9 @@ object ApiDocs {
             fieldWithPath("shippingAddress.address2").type(JsonFieldType.STRING).description("상세 주소. 없으면 뺀다").optional(),
             fieldWithPath("shippingAddress.memo").type(JsonFieldType.STRING).description("배송 메모. 없으면 뺀다").optional(),
             fieldWithPath("payment").type(JsonFieldType.OBJECT).description("결제 정보. 결제 전이면 null").optional(),
+            fieldWithPath("payment.method").type(JsonFieldType.STRING).description("토스 응답의 결제수단 그대로. 예 `카드`, `간편결제`, `계좌이체`").optional(),
+            fieldWithPath("payment.approvedAt").type(JsonFieldType.STRING).description("토스가 승인한 시각").optional(),
+            fieldWithPath("payment.receiptUrl").type(JsonFieldType.STRING).description("토스 영수증 주소. 없으면 null").optional(),
             fieldWithPath("allowedActions").type(JsonFieldType.ARRAY)
                 .description("지금 할 수 있는 행동. `PENDING_PAYMENT`는 `[PAY, CANCEL]`, `PAID`는 `[CANCEL]`, 그 밖에는 `[]`. 프론트엔드는 이 배열로 버튼을 정한다"),
         )
