@@ -23,3 +23,11 @@ class PasswordTooLongException :
         ProblemDetails.validationFailed(listOf(FieldError("password", "비밀번호가 너무 깁니다. 한글은 24자까지 쓸 수 있습니다."))),
         null,
     )
+
+/** 400 OAUTH_CODE_INVALID. 소셜 로그인 1회용 코드가 없거나, 이미 썼거나, 60초가 지났거나, 다른 브라우저(binding)에서 시작했다. 넷을 구분하지 않는다. */
+class OAuthCodeInvalidException :
+    ErrorResponseException(
+        HttpStatus.BAD_REQUEST,
+        ProblemDetails.of(HttpStatus.BAD_REQUEST, ErrorCode.OAUTH_CODE_INVALID, "로그인 코드가 올바르지 않거나 만료되었습니다. 다시 로그인해 주세요."),
+        null,
+    )
