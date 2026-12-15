@@ -1,4 +1,8 @@
 spring:
+  # 로컬은 시드(db/seed)도 넣는다. 데모 사용자와 목 서버와 같은 카탈로그다.
+  flyway:
+    locations: classpath:db/migration,classpath:db/seed
+
   docker:
     compose:
       lifecycle-management: start-only
