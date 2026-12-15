@@ -71,6 +71,12 @@ class Payment(orderId: Long, paymentKey: String, tossOrderId: String, amount: Lo
         this.receiptUrl = receiptUrl
     }
 
+    /** 토스에서 전액 취소(환불)했다. 결제 정보는 그대로 남는다. */
+    fun refund() {
+        check(status == PaymentStatus.DONE) { "payment $id in $status cannot be refunded" }
+        status = PaymentStatus.CANCELLED
+    }
+
     fun reject(code: String) {
         check(status == PaymentStatus.CONFIRMING) { "payment $id in $status cannot be rejected" }
         status = PaymentStatus.REJECTED

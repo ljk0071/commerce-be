@@ -30,6 +30,18 @@ class OrderNotCancellableException(status: OrderStatus) :
         null,
     )
 
+/** 500 INTERNAL_ERROR. 토스 환불이 실패했다. 주문은 결제 완료 그대로이고 재고도 그대로다. */
+class RefundFailedException :
+    ErrorResponseException(
+        HttpStatus.INTERNAL_SERVER_ERROR,
+        ProblemDetails.of(
+            HttpStatus.INTERNAL_SERVER_ERROR,
+            ErrorCode.INTERNAL_ERROR,
+            "결제를 취소(환불)하지 못했습니다. 주문은 결제 완료 상태 그대로입니다. 잠시 뒤 다시 시도해 주세요.",
+        ),
+        null,
+    )
+
 /** 404 NOT_FOUND. 없거나 다른 사용자의 주문이다. */
 class OrderNotFoundException :
     ErrorResponseException(HttpStatus.NOT_FOUND, ProblemDetails.forStatus(HttpStatus.NOT_FOUND), null)
