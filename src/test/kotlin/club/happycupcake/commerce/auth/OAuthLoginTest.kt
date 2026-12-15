@@ -75,7 +75,9 @@ class OAuthLoginTest(
 
         assertThat(callback).hasStatus(HttpStatus.FOUND)
         assertThat(callback.response.getHeader("Location")).matches("http://localhost:3000/auth/oauth/callback\\?code=[A-Za-z0-9_-]{43}")
-        assertThat(callback.response.cookies.map { it.name }).doesNotContain("SESSION", "XSRF-TOKEN")
+        // 로그인 세션은 코드 교환이 만든다. XSRF-TOKEN은 실려도 된다: csrf.spa()의 요청 핸들러(SpaCsrfTokenRequestHandler)는
+        // 지연 토큰을 요청마다 읽어서, 이 쿠키가 없는 요청이면 어느 응답에나 익명 CSRF 토큰을 싣는다. 로그인과는 관계없다.
+        assertThat(callback.response.cookies.map { it.name }).doesNotContain("SESSION")
         assertThat(callback.response.getHeaders("Set-Cookie")).anyMatch { it.startsWith("OAUTH2_STATE=;") && it.contains("Max-Age=0") }
         assertThat(provider.tokenRequestsFor("google-code-1").single().form)
             .containsEntry("redirect_uri", "http://$FRONTEND_HOST/login/oauth2/code/google")

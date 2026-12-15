@@ -91,11 +91,11 @@ class SecurityConfig {
 
         // 소셜 로그인(BACKEND_GUIDE "소셜 로그인"). 경로는 기본값(/oauth2/authorization/{id}, /login/oauth2/code/{id})이다.
         // 콜백은 로그인 세션을 만들지 않고 1회용 코드만 발급한다. 그래서 인증 결과를 세션에 저장하지 않고, 세션 id와 CSRF 토큰도 바꾸지 않는다.
-        // Kotlin DSL(OAuth2LoginDsl)에는 securityContextRepository가 없어 Java 설정 API를 쓴다.
+        // 저장소와 세션 전략은 ObjectPostProcessor로 정한다. Spring Security 7.2.0의 AbstractAuthenticationFilterConfigurer.configure()는
+        // oauth2Login().securityContextRepository(...)로 준 값을 securityContext의 저장소(HTTP 세션)로 덮어쓰고, 그 뒤에 postProcess를 부른다.
         http.oauth2Login { oauth2 ->
             oauth2
                 .loginPage("/login")
-                .securityContextRepository(RequestAttributeSecurityContextRepository())
                 .authorizedClientRepository(DiscardingAuthorizedClientRepository)
                 .authorizationEndpoint {
                     it.authorizationRequestResolver(BindingAuthorizationRequestResolver(clientRegistrationRepository))
@@ -108,7 +108,10 @@ class SecurityConfig {
                 .addObjectPostProcessor(
                     object : ObjectPostProcessor<OAuth2LoginAuthenticationFilter> {
                         override fun <O : OAuth2LoginAuthenticationFilter> postProcess(filter: O): O =
-                            filter.apply { setSessionAuthenticationStrategy(NullAuthenticatedSessionStrategy()) }
+                            filter.apply {
+                                setSecurityContextRepository(RequestAttributeSecurityContextRepository())
+                                setSessionAuthenticationStrategy(NullAuthenticatedSessionStrategy())
+                            }
                     },
                 )
         }
