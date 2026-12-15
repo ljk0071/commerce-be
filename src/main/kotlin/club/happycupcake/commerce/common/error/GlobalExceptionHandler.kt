@@ -2,6 +2,7 @@ package club.happycupcake.commerce.common.error
 
 import club.happycupcake.commerce.common.controller.dto.response.FieldError
 import org.slf4j.LoggerFactory
+import org.springframework.beans.TypeMismatchException
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.HttpStatusCode
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestParam
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.context.request.WebRequest
 import org.springframework.web.method.annotation.HandlerMethodValidationException
@@ -71,6 +73,18 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
                 }
             }
         return handleExceptionInternal(ex, ProblemDetails.validationFailed(errors), headers, status, request)
+    }
+
+    /** `?sort=BAD`, `/products/abc`처럼 파라미터를 그 타입으로 바꿀 수 없다. */
+    override fun handleTypeMismatch(
+        ex: TypeMismatchException,
+        headers: HttpHeaders,
+        status: HttpStatusCode,
+        request: WebRequest,
+    ): ResponseEntity<Any>? {
+        val name = (ex as? MethodArgumentTypeMismatchException)?.name ?: ex.propertyName ?: "unknown"
+        val problem = ProblemDetails.validationFailed(listOf(FieldError(name, INVALID_VALUE)))
+        return handleExceptionInternal(ex, problem, headers, status, request)
     }
 
     /**
