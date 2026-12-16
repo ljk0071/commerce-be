@@ -10,6 +10,7 @@ object AuthConstraints {
         const val EMAIL_MAX_LENGTH = 254
         const val PASSWORD_MIN_LENGTH = 8
         const val PASSWORD_MAX_LENGTH = 64
+        const val NAME_PATTERN = "^(?![ \\t\\r\\n]+$)[\\s\\S]*$"
         const val NAME_MIN_LENGTH = 1
         const val NAME_MAX_LENGTH = 30
     }
