@@ -9,9 +9,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties
  *
  * @param paymentWindow 주문을 만든 뒤 결제할 수 있는 시간. 지나면 주문이 취소된다
  * @param timeZone 응답 시각의 오프셋과 주문번호의 날짜를 정하는 시간대
+ * @param confirmingGrace 결과를 모르는 승인 시도를 정리 작업이 건드리기 전에 기다리는 시간. 진행 중인 승인(재시도와 조회 포함)보다 길다
  */
 @ConfigurationProperties("commerce.orders")
 data class OrderProperties(
     val paymentWindow: Duration = Duration.ofMinutes(30),
     val timeZone: ZoneId = ZoneId.of("Asia/Seoul"),
+    val confirmingGrace: Duration = Duration.ofMinutes(2),
 )

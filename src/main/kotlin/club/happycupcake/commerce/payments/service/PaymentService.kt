@@ -11,6 +11,7 @@ import club.happycupcake.commerce.orders.domain.OrderStatus
 import club.happycupcake.commerce.orders.service.IdempotencyKeyReusedException
 import club.happycupcake.commerce.orders.service.IdempotencyRecords
 import club.happycupcake.commerce.orders.service.IdempotentOperation
+import club.happycupcake.commerce.orders.service.OrderExpiry
 import club.happycupcake.commerce.orders.service.OrderNotFoundException
 import club.happycupcake.commerce.orders.service.OrderResponses
 import club.happycupcake.commerce.payments.domain.PaymentRepository
@@ -36,6 +37,7 @@ class PaymentService(
     private val toss: TossPayments,
     private val tossProperties: TossProperties,
     private val responses: OrderResponses,
+    private val expiry: OrderExpiry,
     private val clock: Clock,
 ) {
 
@@ -44,6 +46,7 @@ class PaymentService(
     /** 결제위젯에 넘길 값. 상태를 바꾸지 않는다. 결제 대기가 아니거나 기한이 지났으면 409 `ORDER_NOT_PAYABLE`이다. */
     @Transactional(readOnly = true)
     fun startCheckout(userId: Long, orderId: Long): PaymentCheckoutResponse {
+        expiry.expireOverdue(userId, orderId)
         val order = orderRepository.findByIdAndUserId(orderId, userId) ?: throw OrderNotFoundException()
         requirePayable(order, Instant.now(clock))
         val user = userRepository.findById(userId).orElseThrow { OrderNotFoundException() }
@@ -64,6 +67,7 @@ class PaymentService(
      * → 승인 시도를 따로 커밋 → 토스 승인 → PAID. 409, 422, 500으로 끝나면 롤백해 키 행이 남지 않는다.
      */
     fun confirm(userId: Long, orderId: Long, idempotencyKey: UUID, request: ConfirmPaymentRequest): OrderResponse {
+        expiry.expireOverdue(userId, orderId)
         val requestHash = idempotencyRecords.hash(orderId, request)
         idempotencyRecords.claim(userId, idempotencyKey, IdempotentOperation.CONFIRM_PAYMENT, requestHash)?.let { previous ->
             if (previous.operation != IdempotentOperation.CONFIRM_PAYMENT || previous.requestHash != requestHash) {
