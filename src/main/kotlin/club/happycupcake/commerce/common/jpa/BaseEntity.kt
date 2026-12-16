@@ -32,11 +32,16 @@ import org.springframework.data.jpa.domain.support.AuditingEntityListener
  *
  * soft delete: `deleted_at is null`인 행만 조회된다([SQLRestriction]). 삭제는 엔티티마다 테이블 이름을 넣어 `@SQLDelete`로 정의한다.
  * version을 함께 검사하고 올려서, 삭제 전에 읽은 엔티티로 수정하거나 수정 전에 읽은 엔티티로 삭제하면 낙관적 락 예외가 난다.
+ * `verify = Expectation.RowCount::class`를 꼭 붙인다. Hibernate 7.4는 직접 쓴 SQL의 결과를 기본으로 검사하지 않아서
+ * (`check = ResultCheckStyle.NONE`), 영속성 컨텍스트에 있는 엔티티를 낡은 version으로 지우면 0행이 바뀌어도 예외 없이 넘어간다.
  * ```
  * @Entity
  * @Table(name = "products")
  * @Audited
- * @SQLDelete(sql = "update products set deleted_at = current_timestamp, version = version + 1 where id = ? and version = ?")
+ * @SQLDelete(
+ *     sql = "update products set deleted_at = current_timestamp, version = version + 1 where id = ? and version = ?",
+ *     verify = Expectation.RowCount::class,
+ * )
  * class Product(...) : BaseEntity()
  * ```
  * - 테이블의 유일 제약은 `WHERE deleted_at IS NULL` 부분 인덱스로 건다.
