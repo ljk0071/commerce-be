@@ -104,6 +104,19 @@ class AuthApiTest(
     }
 
     @Test
+    fun `공백만 있는 이름은 400 VALIDATION_FAILED이고 메시지에 정규식이 없다`() {
+        for (name in listOf("   ", "\\t\\r\\n ")) {
+            val result = post("/api/v1/auth/signup", """{"email":"${newEmail()}","password":"password123","name":"$name"}""", xsrfToken())
+
+            assertThat(result).hasStatus(HttpStatus.BAD_REQUEST)
+            assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("name")
+            assertThat(result).bodyJson().extractingPath("$.errors[0].message").isEqualTo("형식이 올바르지 않습니다.")
+        }
+        assertThat(post("/api/v1/auth/signup", """{"email":"${newEmail()}","password":"password123","name":" 홍길동 "}""", xsrfToken()))
+            .hasStatus(HttpStatus.CREATED)
+    }
+
+    @Test
     fun `로그인하면 세션 id가 바뀌고 로그인 전 세션은 사라진다`() {
         val email = newEmail()
         saveMember(email, "password123")
