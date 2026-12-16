@@ -1,9 +1,7 @@
 package club.happycupcake.commerce.auth.security
 
-import com.fasterxml.jackson.annotation.JsonAutoDetect
-import com.fasterxml.jackson.annotation.JsonAutoDetect.Visibility
 import com.fasterxml.jackson.annotation.JsonCreator
-import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import java.time.Instant
 import java.util.UUID
 import org.springframework.security.core.CredentialsContainer
@@ -18,22 +16,17 @@ import org.springframework.security.core.userdetails.UserDetails
  * - [passwordChangedAt]: 로그인할 때의 회원 값이다. [ActiveUserSecurityContextRepository]가 요청마다 DB 값과 비교해, 그 뒤에 비밀번호가 바뀌었으면 세션을 끝낸다.
  * - [passwordHash]: 비밀번호 검증에만 쓴다. 인증이 끝나면 [eraseCredentials]로 지우고, JSON에는 쓰지 않는다.
  *
- * JSON에는 `@JsonProperty`를 붙인 [id], [email], [passwordChangedAt]만 쓴다. `UserDetails`의 나머지 getter는 값을 계산하므로 저장하지 않는다.
+ * 세션 JSON에는 [id], [email], [passwordChangedAt]만 쓴다. `UserDetails`의 나머지 getter(`username`, `authorities`,
+ * `accountNonExpired` 등)는 값을 계산하므로 저장하지 않는다. 그 목록을 [JsonIncludeProperties]로 정한다.
  */
-@JsonAutoDetect(
-    fieldVisibility = Visibility.NONE,
-    getterVisibility = Visibility.NONE,
-    isGetterVisibility = Visibility.NONE,
-    setterVisibility = Visibility.NONE,
-    creatorVisibility = Visibility.NONE,
-)
+@JsonIncludeProperties(value = ["id", "email", "passwordChangedAt"])
 class UserPrincipal
 @JsonCreator
 constructor(
-    @param:JsonProperty("id") @get:JsonProperty("id") val id: UUID,
-    @param:JsonProperty("email") @get:JsonProperty("email") val email: String,
-    @param:JsonProperty("passwordChangedAt") @get:JsonProperty("passwordChangedAt") val passwordChangedAt: Instant?,
-    @param:JsonProperty("passwordHash") private var passwordHash: String?,
+    val id: UUID,
+    val email: String,
+    val passwordChangedAt: Instant?,
+    private var passwordHash: String?,
 ) : UserDetails, CredentialsContainer {
 
     override fun getUsername(): String = email

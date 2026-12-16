@@ -50,7 +50,6 @@ spring:
       lettuce:
         cluster:
           refresh:
-            adaptive: true
             period: 30s
 
   # 소셜 로그인 제공자(BACKEND_GUIDE "등록 정보"). client id와 secret은 환경 변수로만 받는다.

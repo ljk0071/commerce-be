@@ -170,6 +170,20 @@ class OrderApiTest(
     }
 
     @Test
+    fun `받는 사람이나 주소가 공백뿐이면 400이고 주문은 생기지 않는다`() {
+        val user = users.signUp()
+        putInCart(user, data.product(data.category()), 1)
+
+        val blank = order(user, body = """{"shippingAddress":{"recipient":"  ","phone":"010-1234-5678","postalCode":"06236","address1":"\t "}}""")
+
+        assertThat(blank).hasStatus(HttpStatus.BAD_REQUEST)
+        assertThat(blank).bodyJson().extractingPath("$.errors[*].field").asArray()
+            .containsExactlyInAnyOrder("shippingAddress.recipient", "shippingAddress.address1")
+        assertThat(blank).bodyJson().extractingPath("$.errors[0].message").isEqualTo("형식이 올바르지 않습니다.")
+        assertThat(orderCount(user)).isEqualTo(0)
+    }
+
+    @Test
     fun `마지막 재고를 두 사람이 동시에 주문하면 한 사람만 성공하고 재고는 0 아래로 내려가지 않는다`() {
         val product = data.product(data.category(), stockQuantity = 1)
         val buyers = (1..2).map { users.signUp().also { u -> putInCart(u, product, 1) } }
