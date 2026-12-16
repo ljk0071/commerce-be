@@ -2,7 +2,10 @@ package club.happycupcake.commerce.cart
 
 import club.happycupcake.commerce.cart.controller.dto.request.SetCartItemRequest
 import club.happycupcake.commerce.catalog.CatalogTestData
+import club.happycupcake.commerce.common.UuidV7
 import club.happycupcake.commerce.docs.ApiDocs.document
+import club.happycupcake.commerce.docs.ApiDocs.idField
+import club.happycupcake.commerce.docs.ApiDocs.idParameter
 import club.happycupcake.commerce.docs.ApiDocs.imageFields
 import club.happycupcake.commerce.docs.ApiDocs.moneyFields
 import club.happycupcake.commerce.docs.ApiDocs.problemFields
@@ -13,10 +16,9 @@ import club.happycupcake.commerce.support.SignedIn
 import club.happycupcake.commerce.support.TestUsers
 import club.happycupcake.commerce.support.signedIn
 import com.epages.restdocs.apispec.ConstrainedFields
-import com.epages.restdocs.apispec.ResourceDocumentation.parameterWithName
 import com.epages.restdocs.apispec.ResourceSnippetParameters
 import com.epages.restdocs.apispec.Schema.Companion.schema
-import com.epages.restdocs.apispec.SimpleType
+import java.util.UUID
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -45,8 +47,8 @@ class CartApiDocsTest(
     fun getCart() {
         val user = users.signUp()
         val category = data.category()
-        set(user, data.product(category, name = "울 코트", price = 189_000).id!!, 1)
-        set(user, data.product(category, name = "린넨 셔츠", price = 39_000, stockQuantity = 3).id!!, 2)
+        set(user, data.product(category, name = "울 코트", price = 189_000).id, 1)
+        set(user, data.product(category, name = "린넨 셔츠", price = 39_000, stockQuantity = 3).id, 2)
 
         val result = mvc.perform(get("/api/v1/cart").signedIn(user))
 
@@ -69,7 +71,7 @@ class CartApiDocsTest(
         val user = users.signUp()
         val product = data.product(data.category(), name = "울 코트", price = 189_000)
 
-        val result = set(user, product.id!!, 2)
+        val result = set(user, product.id, 2)
 
         assertThat(result).hasStatus(HttpStatus.OK).apply(document("setCartItem", setCartItem("CartResponse", *cartFields())))
     }
@@ -79,7 +81,7 @@ class CartApiDocsTest(
         val user = users.signUp()
         val product = data.product(data.category(), maxPerOrder = 5)
 
-        val result = set(user, product.id!!, 6)
+        val result = set(user, product.id, 6)
 
         assertThat(result).hasStatus(HttpStatus.BAD_REQUEST).apply(document("setCartItem-invalid", setCartItem("Problem", *validationProblemFields())))
     }
@@ -89,14 +91,14 @@ class CartApiDocsTest(
         val user = users.signUp()
         val product = data.product(data.category(), stockQuantity = 1, maxPerOrder = 5)
 
-        val result = set(user, product.id!!, 2)
+        val result = set(user, product.id, 2)
 
         assertThat(result).hasStatus(HttpStatus.CONFLICT).apply(document("setCartItem-out-of-stock", setCartItem("Problem", *problemFields())))
     }
 
     @Test
     fun `setCartItem - 없는 상품`() {
-        val result = set(users.signUp(), Long.MAX_VALUE, 1)
+        val result = set(users.signUp(), UuidV7.generate(), 1)
 
         assertThat(result).hasStatus(HttpStatus.NOT_FOUND).apply(document("setCartItem-not-found", setCartItem("Problem", *problemFields())))
     }
@@ -106,10 +108,10 @@ class CartApiDocsTest(
         val user = users.signUp()
         val category = data.category()
         val product = data.product(category)
-        set(user, product.id!!, 1)
-        set(user, data.product(category).id!!, 1)
+        set(user, product.id, 1)
+        set(user, data.product(category).id, 1)
 
-        val result = mvc.perform(delete("/api/v1/cart/items/{productId}", product.id!!).signedIn(user))
+        val result = mvc.perform(delete("/api/v1/cart/items/{productId}", product.id).signedIn(user))
 
         assertThat(result).hasStatus(HttpStatus.OK).apply(
             document(
@@ -132,21 +134,21 @@ class CartApiDocsTest(
         val user = users.signUp()
         val category = data.category()
         val (a, b, c) = (1..3).map { data.product(category) }
-        listOf(a, b, c).forEach { set(user, it.id!!, 1) }
+        listOf(a, b, c).forEach { set(user, it.id, 1) }
 
-        val result = mvc.perform(delete("/api/v1/cart/items?productId={a}&productId={b}", a.id!!, b.id!!).signedIn(user))
+        val result = mvc.perform(delete("/api/v1/cart/items?productId={a}&productId={b}", a.id, b.id).signedIn(user))
 
         assertThat(result).hasStatus(HttpStatus.OK).apply(document("removeCartItems", removeCartItems("CartResponse", *cartFields())))
     }
 
     @Test
     fun `removeCartItems - 잘못된 id`() {
-        val result = mvc.perform(delete("/api/v1/cart/items?productId={id}", 0).signedIn(users.signUp()))
+        val result = mvc.perform(delete("/api/v1/cart/items?productId={id}", "not-a-uuid").signedIn(users.signUp()))
 
         assertThat(result).hasStatus(HttpStatus.BAD_REQUEST).apply(document("removeCartItems-invalid", removeCartItems("Problem", *validationProblemFields())))
     }
 
-    private fun set(user: SignedIn, productId: Long, quantity: Int): MvcTestResult =
+    private fun set(user: SignedIn, productId: UUID, quantity: Int): MvcTestResult =
         mvc.perform(
             put("/api/v1/cart/items/{productId}", productId).signedIn(user)
                 .contentType(MediaType.APPLICATION_JSON).content("""{"quantity":$quantity}"""),
@@ -177,17 +179,17 @@ class CartApiDocsTest(
                     "장바구니에 없는 id와 겹친 id는 무시한다. 비었거나 100개를 넘거나 1보다 작은 id가 있으면 400이다.",
             )
             .requestHeaders(xsrfHeader())
-            .queryParameters(parameterWithName("productId").type(SimpleType.INTEGER).description("지울 상품 id. 1개 이상 100개 이하"))
+            .queryParameters(idParameter("productId", "지울 상품 id. 1개 이상 100개 이하로 되풀이한다"))
             .responseSchema(schema(responseSchema))
             .responseFields(*responseFields)
             .build()
 
-    private fun productIdParameter() = parameterWithName("productId").type(SimpleType.INTEGER).description("상품 id")
+    private fun productIdParameter() = idParameter("productId", "상품 id")
 
     private fun cartFields(): Array<FieldDescriptor> =
         arrayOf(
             fieldWithPath("items").type(JsonFieldType.ARRAY).description("담은 순서대로"),
-            fieldWithPath("items[].productId").type(JsonFieldType.NUMBER).description("상품 id"),
+            idField("items[].productId", "상품 id"),
             fieldWithPath("items[].name").type(JsonFieldType.STRING).description("상품명"),
             *imageFields("items[].thumbnail"),
             *moneyFields("items[].unitPrice", "지금 상품 가격"),

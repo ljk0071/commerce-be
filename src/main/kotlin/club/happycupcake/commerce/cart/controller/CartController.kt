@@ -5,8 +5,8 @@ import club.happycupcake.commerce.cart.controller.dto.request.SetCartItemRequest
 import club.happycupcake.commerce.cart.controller.dto.response.CartResponse
 import club.happycupcake.commerce.cart.service.CartService
 import jakarta.validation.Valid
-import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.Size
+import java.util.UUID
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
@@ -29,19 +29,19 @@ class CartController(private val cartService: CartService) {
     @PutMapping("/items/{productId}")
     fun setCartItem(
         @AuthenticationPrincipal principal: UserPrincipal,
-        @PathVariable @Min(1) productId: Long,
+        @PathVariable productId: UUID,
         @Valid @RequestBody body: SetCartItemRequest,
     ): CartResponse = cartService.setItem(principal.id, productId, body.quantity)
 
     /** 없는 항목을 지워도 200이다. */
     @DeleteMapping("/items/{productId}")
-    fun removeCartItem(@AuthenticationPrincipal principal: UserPrincipal, @PathVariable @Min(1) productId: Long): CartResponse =
+    fun removeCartItem(@AuthenticationPrincipal principal: UserPrincipal, @PathVariable productId: UUID): CartResponse =
         cartService.removeItem(principal.id, productId)
 
-    /** `?productId=1&productId=2`. 비었거나 100개를 넘거나 1보다 작은 id가 있으면 400이고 아무것도 지우지 않는다. */
+    /** `?productId={uuid}&productId={uuid}`. 비었거나 100개를 넘거나 UUID 형식이 아닌 id가 있으면 400이고 아무것도 지우지 않는다. */
     @DeleteMapping("/items")
     fun removeCartItems(
         @AuthenticationPrincipal principal: UserPrincipal,
-        @RequestParam("productId") @Size(min = 1, max = 100) productIds: List<@Min(1) Long>,
+        @RequestParam("productId") @Size(min = 1, max = 100) productIds: List<UUID>,
     ): CartResponse = cartService.removeItems(principal.id, productIds)
 }

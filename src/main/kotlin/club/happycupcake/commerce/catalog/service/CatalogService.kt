@@ -14,6 +14,7 @@ import club.happycupcake.commerce.catalog.domain.ProductSpecifications
 import club.happycupcake.commerce.common.controller.dto.response.Image
 import club.happycupcake.commerce.common.controller.dto.response.Money
 import java.net.URI
+import java.util.UUID
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Sort
@@ -54,7 +55,7 @@ class CatalogService(
         }
     }
 
-    fun getProduct(id: Long): ProductDetailResponse? =
+    fun getProduct(id: UUID): ProductDetailResponse? =
         productRepository.findWithImagesById(id)?.toDetailResponse()
 
     private fun ProductSort.toSort(): Sort =
@@ -65,11 +66,11 @@ class CatalogService(
         }
 
     private fun Category.toResponse() =
-        CategoryResponse(id = requireNotNull(id), slug = slug, name = name)
+        CategoryResponse(id = id, slug = slug, name = name)
 
     private fun Product.toSummaryResponse() =
         ProductSummaryResponse(
-            id = requireNotNull(id),
+            id = id,
             brand = brand,
             name = name,
             price = won(price),
@@ -82,7 +83,7 @@ class CatalogService(
 
     private fun Product.toDetailResponse() =
         ProductDetailResponse(
-            id = requireNotNull(id),
+            id = id,
             brand = brand,
             name = name,
             price = won(price),

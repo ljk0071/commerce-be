@@ -302,7 +302,7 @@ class OAuthLoginTest(
         return flow.exchange(flow.loginCode(providerId, profile, binding), binding).also { assertThat(it).hasStatus(HttpStatus.OK) }
     }
 
-    private fun userIdOf(result: MvcTestResult): Long = JsonPath.read<Number>(result.response.contentAsString, "$.user.id").toLong()
+    private fun userIdOf(result: MvcTestResult): UUID = UUID.fromString(JsonPath.read<String>(result.response.contentAsString, "$.user.id"))
 
     private fun passwordHashOf(email: String): String? = jdbc.queryForObject("select password_hash from users where email = ?", String::class.java, email)
 

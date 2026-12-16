@@ -1,10 +1,12 @@
 package club.happycupcake.commerce.catalog
 
 import club.happycupcake.commerce.TestcontainersConfiguration
+import club.happycupcake.commerce.common.UuidV7
 import com.jayway.jsonpath.JsonPath
 import jakarta.persistence.EntityManagerFactory
 import java.net.URLDecoder
 import java.time.Instant
+import java.util.UUID
 import org.assertj.core.api.Assertions.assertThat
 import org.hibernate.SessionFactory
 import org.junit.jupiter.api.Test
@@ -61,9 +63,9 @@ class CatalogApiTest(
         val old = data.product(category, name = "오래된")
         val tieA = data.product(category, name = "동시A")
         val tieB = data.product(category, name = "동시B")
-        setCreatedAt(old.id!!, Instant.parse("2026-01-01T00:00:00Z"))
-        setCreatedAt(tieA.id!!, Instant.parse("2026-02-01T00:00:00Z"))
-        setCreatedAt(tieB.id!!, Instant.parse("2026-02-01T00:00:00Z"))
+        setCreatedAt(old.id, Instant.parse("2026-01-01T00:00:00Z"))
+        setCreatedAt(tieA.id, Instant.parse("2026-02-01T00:00:00Z"))
+        setCreatedAt(tieB.id, Instant.parse("2026-02-01T00:00:00Z"))
 
         val result = list("category=${category.slug}")
 
@@ -87,7 +89,7 @@ class CatalogApiTest(
     fun `동점이 많아도 페이지를 이어 붙이면 모든 상품이 한 번씩 나온다`() {
         val category = data.category()
         val products = (1..7).map { data.product(category, price = 5_000) }
-        products.forEach { setCreatedAt(it.id!!, Instant.parse("2026-03-01T00:00:00Z")) }
+        products.forEach { setCreatedAt(it.id, Instant.parse("2026-03-01T00:00:00Z")) }
 
         val seen =
             (0..3).flatMap { page ->
@@ -228,10 +230,10 @@ class CatalogApiTest(
     }
 
     @Test
-    fun `없는 상품은 404, 1보다 작거나 숫자가 아닌 id는 400이다`() {
-        assertThat(mvc.get().uri("/api/v1/products/{id}", Long.MAX_VALUE).exchange())
+    fun `없는 상품은 404, UUID가 아닌 id는 400이다`() {
+        assertThat(mvc.get().uri("/api/v1/products/{id}", UuidV7.generate()).exchange())
             .hasStatus(HttpStatus.NOT_FOUND)
-        for (id in listOf("0", "abc")) {
+        for (id in listOf("0", "abc", "01a05a43-fc00-7000-8200", "01a05a43-fc00-7000-8200-0000000000zz")) {
             val result = mvc.get().uri("/api/v1/products/$id").exchange()
             assertThat(result).describedAs(id).hasStatus(HttpStatus.BAD_REQUEST)
             assertThat(result)
@@ -254,14 +256,12 @@ class CatalogApiTest(
         return request.exchange()
     }
 
-    private fun ids(result: MvcTestResult): List<Long> {
+    private fun ids(result: MvcTestResult): List<UUID> {
         assertThat(result).hasStatus(HttpStatus.OK)
-        return JsonPath.read<List<Number>>(result.response.contentAsString, "$.content[*].id").map {
-            it.toLong()
-        }
+        return JsonPath.read<List<String>>(result.response.contentAsString, "$.content[*].id").map(UUID::fromString)
     }
 
-    private fun setCreatedAt(id: Long, at: Instant) {
+    private fun setCreatedAt(id: UUID, at: Instant) {
         jdbc.update(
             "update products set created_at = ? where id = ?",
             java.sql.Timestamp.from(at),

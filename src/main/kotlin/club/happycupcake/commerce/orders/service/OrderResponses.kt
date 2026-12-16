@@ -16,7 +16,6 @@ import club.happycupcake.commerce.payments.domain.findOrderPayment
 import java.net.URI
 import java.time.Instant
 import java.time.OffsetDateTime
-import java.time.format.DateTimeFormatter
 import org.springframework.stereotype.Component
 import club.happycupcake.commerce.orders.controller.dto.response.OrderStatus as OrderStatusResponse
 
@@ -26,8 +25,8 @@ class OrderResponses(private val properties: OrderProperties, private val paymen
 
     fun toResponse(order: Order): OrderResponse =
         OrderResponse(
-            id = requireNotNull(order.id),
-            orderNumber = orderNumber(order),
+            id = order.id,
+            orderNumber = order.orderNumber,
             status = OrderStatusResponse.valueOf(order.status.name),
             createdAt = time(requireNotNull(order.createdAt)),
             paymentDueAt = if (order.status == OrderStatus.PENDING_PAYMENT) time(order.paymentDueAt) else null,
@@ -58,24 +57,20 @@ class OrderResponses(private val properties: OrderProperties, private val paymen
                         memo = it.memo,
                     )
                 },
-            payment = order.paidAt?.let { paymentRepository.findOrderPayment(requireNotNull(order.id)) }?.let(::payment),
+            payment = order.paidAt?.let { paymentRepository.findOrderPayment(order.id) }?.let(::payment),
             allowedActions = order.status.allowedActions.map { OrderResponse.AllowedActions.valueOf(it.name) },
         )
 
     fun toSummary(order: Order): OrderSummaryResponse =
         OrderSummaryResponse(
-            id = requireNotNull(order.id),
-            orderNumber = orderNumber(order),
+            id = order.id,
+            orderNumber = order.orderNumber,
             status = OrderStatusResponse.valueOf(order.status.name),
             createdAt = time(requireNotNull(order.createdAt)),
             total = won(order.total),
             firstLineName = order.lines.first().name,
             lineCount = order.lines.size,
         )
-
-    /** 사람이 읽는 주문번호. 만든 날짜와 id로 만든다. 예 `20261124-000123` */
-    fun orderNumber(order: Order): String =
-        "${DAY.format(requireNotNull(order.createdAt).atZone(properties.timeZone))}-${requireNotNull(order.id).toString().padStart(6, '0')}"
 
     private fun payment(payment: Payment) =
         PaymentSummaryResponse(
@@ -87,8 +82,4 @@ class OrderResponses(private val properties: OrderProperties, private val paymen
     private fun time(instant: Instant): OffsetDateTime = instant.atZone(properties.timeZone).toOffsetDateTime()
 
     private fun image(image: ProductImage) = Image(url = URI.create(image.url), alt = image.alt, width = image.width, height = image.height)
-
-    private companion object {
-        val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd")
-    }
 }

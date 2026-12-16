@@ -29,7 +29,7 @@ import jakarta.validation.constraints.Size
 data class OrderResponse(
     @param:JsonProperty("id", required = true)
     @get:JsonProperty("id", required = true)
-    val id: Long,
+    val id: java.util.UUID,
     @param:JsonProperty("orderNumber", required = true)
     @get:JsonProperty("orderNumber", required = true)
     val orderNumber: String,

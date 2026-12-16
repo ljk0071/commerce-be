@@ -47,7 +47,7 @@ class OAuthLoginSuccessHandler(
                 log.info("{} 로그인을 거절한다: 다른 방법으로 가입한 이메일", profile.provider.value)
                 response.toFrontend(OAuthErrorCode.EMAIL_TAKEN)
             }
-            is SocialAccounts.Result.SignedIn -> response.toFrontend("code=${codes.issue(requireNotNull(result.user.id), binding)}")
+            is SocialAccounts.Result.SignedIn -> response.toFrontend("code=${codes.issue(result.user.id, binding)}")
         }
     }
 }

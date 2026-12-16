@@ -3,6 +3,7 @@ package club.happycupcake.commerce.orders
 import club.happycupcake.commerce.TestcontainersConfiguration
 import club.happycupcake.commerce.catalog.CatalogTestData
 import club.happycupcake.commerce.catalog.domain.Product
+import club.happycupcake.commerce.common.UuidV7
 import club.happycupcake.commerce.orders.domain.OrderRepository
 import club.happycupcake.commerce.orders.service.OrderCanceller
 import club.happycupcake.commerce.orders.service.OrderExpiry
@@ -59,7 +60,7 @@ class OrderExpiryTest(
     @Autowired private val beans: AutowireCapableBeanFactory,
 ) {
 
-    private data class Placed(val user: SignedIn, val orderId: Long, val product: Product, val tossOrderId: String, val amount: Long)
+    private data class Placed(val user: SignedIn, val orderId: UUID, val product: Product, val tossOrderId: String, val amount: Long)
 
     @Test
     fun `기한이 지난 주문은 조회하기 전에 취소되고 취소 시각은 결제 기한이며 재고가 돌아온다`() {
@@ -220,7 +221,7 @@ class OrderExpiryTest(
         val paymentKey = "pay_${UUID.randomUUID()}"
         confirming(placed, paymentKey, minutesAgo = 5)
         toss.approved(paymentKey, placed.tossOrderId, placed.amount)
-        val paymentId = jdbc.queryForObject("select id from payments where payment_key = ?", Long::class.java, paymentKey)!!
+        val paymentId = jdbc.queryForObject("select id from payments where payment_key = ?", UUID::class.java, paymentKey)!!
         val locked = CountDownLatch(1)
         val release = CountDownLatch(1)
         val pool = Executors.newFixedThreadPool(2)
@@ -374,7 +375,7 @@ class OrderExpiryTest(
         val order = mvc.post().uri("/api/v1/orders").signedIn(user).header("Idempotency-Key", UUID.randomUUID().toString())
             .contentType(MediaType.APPLICATION_JSON).content(ADDRESS_BODY).exchange()
         assertThat(order).hasStatus(HttpStatus.CREATED)
-        val orderId = JsonPath.read<Number>(order.response.contentAsString, "$.id").toLong()
+        val orderId = UUID.fromString(JsonPath.read<String>(order.response.contentAsString, "$.id"))
         val tossOrderId = jdbc.queryForObject("select toss_order_id from orders where id = ?", String::class.java, orderId)!!
         return Placed(user, orderId, product, tossOrderId, JsonPath.read<Number>(order.response.contentAsString, "$.total.amount").toLong())
     }
@@ -389,10 +390,10 @@ class OrderExpiryTest(
     private fun confirming(placed: Placed, paymentKey: String, minutesAgo: Int) {
         jdbc.update(
             """
-            insert into payments (order_id, payment_key, toss_order_id, amount, status, attempted_at, version, created_at, updated_at)
-            values (?, ?, ?, ?, 'CONFIRMING', now() - make_interval(mins => ?), 0, now() - make_interval(mins => ?), now())
+            insert into payments (id, order_id, payment_key, toss_order_id, amount, status, attempted_at, version, created_at, updated_at)
+            values (?, ?, ?, ?, ?, 'CONFIRMING', now() - make_interval(mins => ?), 0, now() - make_interval(mins => ?), now())
             """.trimIndent(),
-            placed.orderId, paymentKey, placed.tossOrderId, placed.amount, minutesAgo, minutesAgo,
+            UuidV7.generate(), placed.orderId, paymentKey, placed.tossOrderId, placed.amount, minutesAgo, minutesAgo,
         )
     }
 

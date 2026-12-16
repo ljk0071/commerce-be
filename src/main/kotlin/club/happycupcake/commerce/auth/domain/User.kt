@@ -1,5 +1,6 @@
 package club.happycupcake.commerce.auth.domain
 
+import club.happycupcake.commerce.common.UuidV7
 import club.happycupcake.commerce.common.jpa.BaseEntity
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
@@ -43,10 +44,13 @@ class User(email: String, name: String) : BaseEntity() {
     var name: String = name
         protected set
 
-    /** 토스페이먼츠 customerKey. 가입할 때 한 번 만들고 바꾸지 않는다. 추측할 수 없는 값이어야 해서 UUID다. */
+    /**
+     * 토스페이먼츠 customerKey. 가입할 때 한 번 만들고 바꾸지 않는다. 추측할 수 없는 값이어야 해서, 같은 밀리초에 만든 [id]에서 짐작할 수 있는
+     * [UuidV7.generate] 대신 [UuidV7.generateUnguessable]로 만든다.
+     */
     @NotAudited
     @Column(name = "customer_key", nullable = false, updatable = false)
-    val customerKey: UUID = UUID.randomUUID()
+    val customerKey: UUID = UuidV7.generateUnguessable()
 
     /**
      * 비밀번호를 처음 정하거나 바꾼다. 해시와 바뀐 시각은 항상 함께 바뀐다.

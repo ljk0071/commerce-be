@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonAutoDetect.Visibility
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonProperty
 import java.time.Instant
+import java.util.UUID
 import org.springframework.security.core.CredentialsContainer
 import org.springframework.security.core.GrantedAuthority
 import org.springframework.security.core.authority.SimpleGrantedAuthority
@@ -29,7 +30,7 @@ import org.springframework.security.core.userdetails.UserDetails
 class UserPrincipal
 @JsonCreator
 constructor(
-    @param:JsonProperty("id") @get:JsonProperty("id") val id: Long,
+    @param:JsonProperty("id") @get:JsonProperty("id") val id: UUID,
     @param:JsonProperty("email") @get:JsonProperty("email") val email: String,
     @param:JsonProperty("passwordChangedAt") @get:JsonProperty("passwordChangedAt") val passwordChangedAt: Instant?,
     @param:JsonProperty("passwordHash") private var passwordHash: String?,

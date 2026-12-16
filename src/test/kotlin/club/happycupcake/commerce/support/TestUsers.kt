@@ -14,7 +14,7 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester
 import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder
 
 /** 로그인한 사용자. 요청에 [signedIn]으로 세션 쿠키와 CSRF 토큰을 붙인다. */
-data class SignedIn(val userId: Long, val session: Cookie, val xsrf: Cookie)
+data class SignedIn(val userId: UUID, val session: Cookie, val xsrf: Cookie)
 
 /** [SignedIn]의 세션 쿠키, `XSRF-TOKEN` 쿠키, `X-XSRF-TOKEN` 헤더를 붙인다. */
 fun <B : AbstractMockHttpServletRequestBuilder<B>> B.signedIn(user: SignedIn): B =
@@ -44,7 +44,7 @@ class TestUsers(
         assertThat(login).hasStatus(HttpStatus.OK)
         val cookies = login.response.cookies
         return SignedIn(
-            userId = requireNotNull(user.id),
+            userId = user.id,
             session = cookies.last { it.name == "SESSION" },
             xsrf = cookies.last { it.name == "XSRF-TOKEN" },
         )

@@ -39,6 +39,8 @@ dependencies {
     implementation("org.jetbrains.kotlin:kotlin-reflect")
     implementation("tools.jackson.module:jackson-module-kotlin")
     implementation("com.scalar.maven:scalar-webmvc:0.13.0")
+    // UUIDv7 id. Boot BOM에 없어 버전을 적는다. TimeBasedEpochGenerator는 스레드 안전하고 같은 밀리초 안에서 값을 1씩 올린다.
+    implementation("com.fasterxml.uuid:java-uuid-generator:5.2.0")
     runtimeOnly("org.postgresql:postgresql")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
     developmentOnly("org.springframework.boot:spring-boot-docker-compose")

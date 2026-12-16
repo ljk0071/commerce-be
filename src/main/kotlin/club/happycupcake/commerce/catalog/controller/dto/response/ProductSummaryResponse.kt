@@ -24,7 +24,7 @@ import jakarta.validation.constraints.Min
 data class ProductSummaryResponse(
     @param:JsonProperty("id", required = true)
     @get:JsonProperty("id", required = true)
-    val id: Long,
+    val id: java.util.UUID,
     @param:JsonProperty("brand", required = true)
     @get:JsonProperty("brand", required = true)
     val brand: String,

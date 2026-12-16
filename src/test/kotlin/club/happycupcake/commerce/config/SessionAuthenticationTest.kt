@@ -42,7 +42,7 @@ class SessionAuthenticationTest(
         val result = mvc.get().uri("/api/v1/me").cookie(cookie).exchange()
 
         assertThat(result).hasStatus(HttpStatus.OK)
-        assertThat(result).bodyJson().extractingPath("$.id").isEqualTo(member.id!!.toInt())
+        assertThat(result).bodyJson().extractingPath("$.id").isEqualTo(member.id.toString())
         assertThat(result).cookies().doesNotContainCookie("SESSION")
     }
 
@@ -71,7 +71,7 @@ class SessionAuthenticationTest(
         )
 
     private fun principal(member: User, passwordChangedAt: Instant?) =
-        UserPrincipal(id = member.id!!, email = member.email, passwordChangedAt = passwordChangedAt, passwordHash = null)
+        UserPrincipal(id = member.id, email = member.email, passwordChangedAt = passwordChangedAt, passwordHash = null)
 
     private fun sessionCookieFor(principal: UserPrincipal): Cookie {
         val session = sessionRepository.createSession()

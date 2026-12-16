@@ -3,6 +3,7 @@ package club.happycupcake.commerce.orders
 import club.happycupcake.commerce.TestcontainersConfiguration
 import club.happycupcake.commerce.catalog.CatalogTestData
 import club.happycupcake.commerce.catalog.domain.Product
+import club.happycupcake.commerce.common.UuidV7
 import club.happycupcake.commerce.orders.controller.dto.request.CreateOrderRequest
 import club.happycupcake.commerce.orders.controller.dto.response.ShippingAddress
 import club.happycupcake.commerce.orders.service.OrderService
@@ -67,7 +68,7 @@ class OrderApiTest(
         val json = assertThat(result).bodyJson()
         json.extractingPath("$.status").isEqualTo("PENDING_PAYMENT")
         json.extractingPath("$.allowedActions").asArray().containsExactly("PAY", "CANCEL")
-        json.extractingPath("$.lines[*].productId").asArray().containsExactly(shirt.id!!.toInt(), coat.id!!.toInt())
+        json.extractingPath("$.lines[*].productId").asArray().containsExactly(shirt.id.toString(), coat.id.toString())
         json.extractingPath("$.lines[0].name").isEqualTo("셔츠")
         json.extractingPath("$.lines[0].lineTotal.amount").isEqualTo(18_000)
         json.extractingPath("$.subtotal.amount").isEqualTo(48_000)
@@ -79,11 +80,13 @@ class OrderApiTest(
         json.extractingPath("$.payment").isNull()
 
         val body = result.response.contentAsString
-        val id = JsonPath.read<Number>(body, "$.id").toLong()
+        val id = UUID.fromString(JsonPath.read<String>(body, "$.id"))
         val createdAt = OffsetDateTime.parse(JsonPath.read(body, "$.createdAt"))
         assertThat(JsonPath.read<String>(body, "$.createdAt")).endsWith("+09:00")
         assertThat(OffsetDateTime.parse(JsonPath.read(body, "$.paymentDueAt"))).isCloseTo(createdAt.plusMinutes(30), within(1, ChronoUnit.SECONDS))
-        assertThat(JsonPath.read<String>(body, "$.orderNumber")).isEqualTo("%s-%06d".format(createdAt.toLocalDate().toString().replace("-", ""), id))
+        val orderNumber = JsonPath.read<String>(body, "$.orderNumber")
+        assertThat(orderNumber).matches("^\\d{8}-\\d{6,}$").startsWith(createdAt.toLocalDate().toString().replace("-", "") + "-")
+        assertThat(jdbc.queryForObject("select order_number from orders where id = ?", String::class.java, id)).isEqualTo(orderNumber)
 
         assertThat(stock(coat)).isEqualTo(9)
         assertThat(stock(shirt)).isEqualTo(8)
@@ -215,14 +218,46 @@ class OrderApiTest(
 
         val page = mvc.get().uri("/api/v1/orders?size=2").signedIn(user).exchange()
         assertThat(page).hasStatus(HttpStatus.OK)
-        assertThat(page).bodyJson().extractingPath("$.content[*].id").asArray().containsExactly(ids[2].toInt(), ids[1].toInt())
+        assertThat(page).bodyJson().extractingPath("$.content[*].id").asArray().containsExactly(ids[2].toString(), ids[1].toString())
         assertThat(page).bodyJson().extractingPath("$.content[0].lineCount").isEqualTo(1)
         assertThat(page).bodyJson().extractingPath("$.page.totalElements").isEqualTo(3)
 
         assertThat(get(user, othersOrder)).hasStatus(HttpStatus.NOT_FOUND)
-        assertThat(get(user, Long.MAX_VALUE)).hasStatus(HttpStatus.NOT_FOUND)
-        assertThat(mvc.get().uri("/api/v1/orders/0").signedIn(user).exchange()).hasStatus(HttpStatus.BAD_REQUEST)
+        assertThat(get(user, UuidV7.generate())).hasStatus(HttpStatus.NOT_FOUND)
         assertThat(mvc.get().uri("/api/v1/orders?size=61").signedIn(user).exchange()).hasStatus(HttpStatus.BAD_REQUEST)
+    }
+
+    @Test
+    fun `주문번호는 주문한 날짜와 시퀀스 번호이고, 나중 주문의 번호가 더 크다`() {
+        val user = users.signUp()
+        val category = data.category()
+        val numbers =
+            (1..2).map {
+                putInCart(user, data.product(category), 1)
+                JsonPath.read<String>(order(user).response.contentAsString, "$.orderNumber")
+            }
+
+        assertThat(numbers.map { it.substringBefore('-') }).containsOnly(numbers[0].substringBefore('-'))
+        assertThat(numbers[1].substringAfter('-').toLong()).isGreaterThan(numbers[0].substringAfter('-').toLong())
+    }
+
+    @Test
+    fun `UUID가 아닌 주문 id는 400 VALIDATION_FAILED이고 필드 이름은 orderId다`() {
+        val user = users.signUp()
+
+        val requests =
+            mapOf(
+                "GET 0" to mvc.get().uri("/api/v1/orders/0"),
+                "GET not-a-uuid" to mvc.get().uri("/api/v1/orders/not-a-uuid"),
+                "cancel" to mvc.post().uri("/api/v1/orders/0/cancel"),
+                "checkout" to mvc.post().uri("/api/v1/orders/abc/payment/checkout"),
+            )
+        for ((path, request) in requests) {
+            val result = request.signedIn(user).exchange()
+            assertThat(result).describedAs(path).hasStatus(HttpStatus.BAD_REQUEST)
+            assertThat(result).describedAs(path).bodyJson().extractingPath("$.code").isEqualTo("VALIDATION_FAILED")
+            assertThat(result).describedAs(path).bodyJson().extractingPath("$.errors[0].field").isEqualTo("orderId")
+        }
     }
 
     /** 각 작업을 동시에 실행한다. 성공은 null, 실패는 그 예외다. */
@@ -252,11 +287,11 @@ class OrderApiTest(
         mvc.post().uri("/api/v1/orders").signedIn(user).header("Idempotency-Key", key.toString())
             .contentType(MediaType.APPLICATION_JSON).content(body).exchange()
 
-    private fun get(user: SignedIn, id: Long): MvcTestResult = mvc.get().uri("/api/v1/orders/{id}", id).signedIn(user).exchange()
+    private fun get(user: SignedIn, id: UUID): MvcTestResult = mvc.get().uri("/api/v1/orders/{id}", id).signedIn(user).exchange()
 
     private fun cart(user: SignedIn): MvcTestResult = mvc.get().uri("/api/v1/cart").signedIn(user).exchange()
 
-    private fun id(result: MvcTestResult): Long = JsonPath.read<Number>(result.response.contentAsString, "$.id").toLong()
+    private fun id(result: MvcTestResult): UUID = UUID.fromString(JsonPath.read<String>(result.response.contentAsString, "$.id"))
 
     private fun stock(product: Product): Int =
         jdbc.queryForObject("select stock_quantity from products where id = ?", Int::class.java, product.id)!!

@@ -14,7 +14,7 @@ class UserPrincipalService(private val userRepository: UserRepository) : UserDet
     override fun loadUserByUsername(username: String): UserPrincipal {
         val user = userRepository.findByEmail(username.lowercase()) ?: throw UsernameNotFoundException("가입하지 않은 이메일")
         return UserPrincipal(
-            id = requireNotNull(user.id),
+            id = user.id,
             email = user.email,
             passwordChangedAt = user.passwordChangedAt,
             passwordHash = user.passwordHash,

@@ -1,7 +1,9 @@
 package club.happycupcake.commerce.catalog
 
+import club.happycupcake.commerce.common.UuidV7
 import club.happycupcake.commerce.docs.ApiDocs.categoryFields
 import club.happycupcake.commerce.docs.ApiDocs.document
+import club.happycupcake.commerce.docs.ApiDocs.idParameter
 import club.happycupcake.commerce.docs.ApiDocs.imageFields
 import club.happycupcake.commerce.docs.ApiDocs.pageFields
 import club.happycupcake.commerce.docs.ApiDocs.problemFields
@@ -113,7 +115,7 @@ class CatalogApiDocsTest(
                 maxPerOrder = 2,
             )
 
-        val result = mvc.perform(get("/api/v1/products/{productId}", product.id!!))
+        val result = mvc.perform(get("/api/v1/products/{productId}", product.id))
 
         assertThat(result)
             .hasStatus(HttpStatus.OK)
@@ -143,7 +145,7 @@ class CatalogApiDocsTest(
 
     @Test
     fun `getProduct - 없는 상품`() {
-        val result = mvc.perform(get("/api/v1/products/{productId}", Long.MAX_VALUE))
+        val result = mvc.perform(get("/api/v1/products/{productId}", UuidV7.generate()))
 
         assertThat(result)
             .hasStatus(HttpStatus.NOT_FOUND)
@@ -198,7 +200,7 @@ class CatalogApiDocsTest(
             .summary("상품 상세")
             .description("없는 상품이면 404 `NOT_FOUND`, id가 1보다 작거나 숫자가 아니면 400 `VALIDATION_FAILED`다.")
             .pathParameters(
-                parameterWithName("productId").type(SimpleType.INTEGER).description("상품 id"),
+                idParameter("productId", "상품 id"),
             )
             .responseSchema(schema(responseSchema))
             .responseFields(*responseFields)

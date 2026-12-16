@@ -22,7 +22,7 @@ import jakarta.validation.constraints.Min
 data class CartItemResponse(
     @param:JsonProperty("productId", required = true)
     @get:JsonProperty("productId", required = true)
-    val productId: Long,
+    val productId: java.util.UUID,
     @param:JsonProperty("name", required = true)
     @get:JsonProperty("name", required = true)
     val name: String,
