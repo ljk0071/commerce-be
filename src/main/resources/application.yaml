@@ -55,7 +55,7 @@ spring:
 
   # 소셜 로그인 제공자(BACKEND_GUIDE "등록 정보"). client id와 secret은 환경 변수로만 받는다.
   # 값이 없으면 not-configured로 뜨고, 그 제공자로 로그인하면 제공자가 거절해 OAUTH_FAILED가 된다.
-  # redirect_uri는 {baseUrl}이 프론트엔드 origin이 되어(server.forward-headers-strategy) {프론트엔드 origin}/login/oauth2/code/{id}다.
+  # redirect_uri는 {baseUrl}이 프론트엔드 origin이 되어(server.request.header.forwarded.strategy) {프론트엔드 origin}/login/oauth2/code/{id}다.
   security:
     oauth2:
       client:
@@ -104,6 +104,10 @@ spring:
     locale-resolver: fixed
     resources:
       add-mappings: false
+    # 브라우저가 받는 기본 오류 페이지를 끈다. Boot 4부터 server.error.*가 아니라 이 이름이다(옛 이름은 무시된다).
+    error:
+      whitelabel:
+        enabled: false
 
 # API 문서(Scalar). 기본은 끄고 local 프로필에서 켠다. 문서는 REST Docs 테스트로 만든 classpath:/docs/openapi3.yaml이다.
 scalar:
@@ -119,7 +123,10 @@ scalar:
   show-developer-tools: never
 
 server:
-  forward-headers-strategy: framework
+  request:
+    header:
+      forwarded:
+        strategy: framework
   # 켜 두면 ForwardedHeaderFilter가 redirect를 상대 경로의 303으로 보낸다. 계약(소셜 로그인)은 302이고,
   # 끄면 프론트엔드 origin(X-Forwarded-Host)의 절대 URL로 302를 보낸다(BACKEND_GUIDE "프록시가 보내는 헤더").
   tomcat:
@@ -133,9 +140,6 @@ server:
         secure: true
         same-site: lax
         path: /
-  error:
-    whitelabel:
-      enabled: false
 
 # Apple client_secret(ES256 JWT)을 만들 키. .p8 파일 내용은 환경 변수로만 받는다.
 commerce:
