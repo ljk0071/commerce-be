@@ -11,6 +11,8 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.orm.ObjectOptimisticLockingFailureException
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionTemplate
 
 @SpringBootTest
@@ -19,6 +21,7 @@ class SoftDeleteTest(
     @Autowired private val userRepository: UserRepository,
     @Autowired private val transactionTemplate: TransactionTemplate,
     @Autowired private val jdbcTemplate: JdbcTemplate,
+    @Autowired private val transactionManager: PlatformTransactionManager,
 ) {
 
     @Test
@@ -42,6 +45,27 @@ class SoftDeleteTest(
         transactionTemplate.executeWithoutResult { userRepository.findById(id).orElseThrow().rename("먼저 수정") }
 
         assertThatThrownBy { userRepository.delete(stale) }.isInstanceOf(ObjectOptimisticLockingFailureException::class.java)
+
+        assertThat(row(id)).containsEntry("deleted", false).containsEntry("name", "먼저 수정")
+    }
+
+    @Test
+    fun `읽어 둔 엔티티를 삭제하기 전에 다른 트랜잭션이 수정했으면 삭제가 실패한다`() {
+        val id = requireNotNull(userRepository.save(User("managed-delete@example.com", "처음")).id)
+        val requiresNew = TransactionTemplate(transactionManager).apply {
+            propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW
+        }
+
+        // 엔티티가 영속성 컨텍스트에 있으면 Spring Data의 delete는 merge 없이 바로 지운다. 그래서 version 검사는
+        // @SQLDelete의 "where version = ?"가 바꾼 행 수로만 할 수 있다.
+        assertThatThrownBy {
+            transactionTemplate.executeWithoutResult {
+                val managed = userRepository.findById(id).orElseThrow()
+                requiresNew.executeWithoutResult { userRepository.findById(id).orElseThrow().rename("먼저 수정") }
+                userRepository.delete(managed)
+                userRepository.flush()
+            }
+        }.isInstanceOf(ObjectOptimisticLockingFailureException::class.java)
 
         assertThat(row(id)).containsEntry("deleted", false).containsEntry("name", "먼저 수정")
     }

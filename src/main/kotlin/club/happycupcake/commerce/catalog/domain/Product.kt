@@ -11,6 +11,7 @@ import jakarta.persistence.ManyToOne
 import jakarta.persistence.OrderColumn
 import jakarta.persistence.Table
 import org.hibernate.annotations.SQLDelete
+import org.hibernate.jdbc.Expectation
 import org.hibernate.envers.Audited
 import org.hibernate.envers.NotAudited
 
@@ -21,7 +22,10 @@ import org.hibernate.envers.NotAudited
 @Entity
 @Table(name = "products")
 @Audited
-@SQLDelete(sql = "update products set deleted_at = current_timestamp, version = version + 1 where id = ? and version = ?")
+@SQLDelete(
+    sql = "update products set deleted_at = current_timestamp, version = version + 1 where id = ? and version = ?",
+    verify = Expectation.RowCount::class,
+)
 class Product(
     category: Category,
     brand: String,

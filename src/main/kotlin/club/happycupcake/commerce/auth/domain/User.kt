@@ -8,6 +8,7 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import org.hibernate.annotations.SQLDelete
+import org.hibernate.jdbc.Expectation
 import org.hibernate.envers.Audited
 import org.hibernate.envers.NotAudited
 
@@ -18,7 +19,10 @@ import org.hibernate.envers.NotAudited
 @Entity
 @Table(name = "users")
 @Audited
-@SQLDelete(sql = "update users set deleted_at = current_timestamp, version = version + 1 where id = ? and version = ?")
+@SQLDelete(
+    sql = "update users set deleted_at = current_timestamp, version = version + 1 where id = ? and version = ?",
+    verify = Expectation.RowCount::class,
+)
 class User(email: String, name: String) : BaseEntity() {
 
     @Column(name = "email", nullable = false, length = 254)
