@@ -11,6 +11,7 @@ import club.happycupcake.commerce.payments.service.UnknownApprovals.Settled
 import club.happycupcake.commerce.payments.toss.TossPayments
 import java.time.Clock
 import java.time.Instant
+import java.util.UUID
 import org.slf4j.LoggerFactory
 import org.springframework.data.domain.PageRequest
 import org.springframework.scheduling.annotation.Scheduled
@@ -47,7 +48,7 @@ class OrderExpiry(
     // 채워 뒤의 것을 영영 처리하지 못한다. 배치가 다 차지 않으면 끝까지 본 것이므로 다음 회차는 처음부터 본다.
     private var overdueFrom = Keyset.START
     private var confirmingFrom = Keyset.START
-    private var refundFrom = 0L
+    private var refundFrom = Keyset.START.id
 
     /**
      * 60초마다 기한이 지난 결제 대기 주문을 만료하고, 오래 남은 승인 시도를 정리하고, 환불하지 못한 결제를 다시 환불한다.
@@ -66,7 +67,7 @@ class OrderExpiry(
     }
 
     /** [from] 다음의 한 배치를 건마다 따로 처리하고, 다음 회차가 이어서 볼 위치를 돌려준다. */
-    private fun sweep(step: String, from: Keyset, find: (Keyset) -> List<Keyset>, handle: (Long) -> Unit): Keyset {
+    private fun sweep(step: String, from: Keyset, find: (Keyset) -> List<Keyset>, handle: (UUID) -> Unit): Keyset {
         val rows =
             try {
                 find(from)
@@ -88,7 +89,7 @@ class OrderExpiry(
      * 조회, 결제, 취소 요청을 처리하기 전에 컨트롤러가 부른다. 사용자의 기한 지난 결제 대기 주문(또는 그 가운데 [orderId])을 만료한다.
      * 요청 트랜잭션이 열리기 전이어야 한다. 응답의 결제 대기 주문은 늘 기한 안이고, `allowedActions`의 `PAY`가 실제로 성공한다.
      */
-    fun expireOverdue(userId: Long, orderId: Long? = null) {
+    fun expireOverdue(userId: UUID, orderId: UUID? = null) {
         orderRepository.findOverdueIdsByUserId(userId, Instant.now(clock))
             .filter { orderId == null || it == orderId }
             .forEach(::expire)
@@ -98,7 +99,7 @@ class OrderExpiry(
      * 주문 하나를 만료한다. 승인 중(CONFIRMING)인 결제가 있으면 먼저 토스에 조회한다. 승인됐으면 PAID로 적고, 모르면 다음 번으로 미룬다.
      * 그러지 않으면 돈은 나갔는데 주문은 취소된 상태가 생긴다. 취소 시각은 결제 기한이다.
      */
-    fun expire(orderId: Long) {
+    fun expire(orderId: UUID) {
         eachInOwnTransaction.executeWithoutResult {
             val order = orderRepository.findForUpdateById(orderId) ?: return@executeWithoutResult
             val now = Instant.now(clock)
@@ -120,7 +121,7 @@ class OrderExpiry(
      * 주문을 잠그기 전에는 결제 엔티티를 읽지 않는다. 먼저 읽어 두면 잠금을 기다리는 사이 승인 요청이 그 결제를 DONE으로 커밋해도, 잠근 뒤
      * 영속성 컨텍스트의 낡은 엔티티(CONFIRMING)가 돌아와 실제로 결제된 주문의 돈을 환불한다.
      */
-    fun settle(paymentId: Long) {
+    fun settle(paymentId: UUID) {
         eachInOwnTransaction.executeWithoutResult {
             val orderId = paymentRepository.findOrderIdById(paymentId) ?: return@executeWithoutResult
             val order = orderRepository.findForUpdateById(orderId) ?: return@executeWithoutResult
@@ -139,7 +140,7 @@ class OrderExpiry(
     }
 
     /** 주문에 쓰이지 않았는데 승인된 결제를 다시 환불한다. 토스 멱등 키가 결제마다 같으므로 두 번 환불되지 않는다. */
-    fun refundUnused(paymentId: Long) {
+    fun refundUnused(paymentId: UUID) {
         eachInOwnTransaction.executeWithoutResult {
             val orderId = paymentRepository.findOrderIdById(paymentId) ?: return@executeWithoutResult
             orderRepository.findForUpdateById(orderId) ?: return@executeWithoutResult

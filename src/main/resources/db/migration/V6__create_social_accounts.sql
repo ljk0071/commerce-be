@@ -2,7 +2,7 @@
 create table social_accounts (
     provider   varchar(10)                 not null,
     subject    varchar(255)                not null,
-    user_id    bigint                      not null,
+    user_id    uuid                        not null,
     created_at timestamp(6) with time zone not null,
     constraint social_accounts_pk primary key (provider, subject),
     constraint social_accounts_user_fk foreign key (user_id) references users (id),

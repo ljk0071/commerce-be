@@ -4,7 +4,9 @@ import club.happycupcake.commerce.TestcontainersConfiguration
 import club.happycupcake.commerce.auth.domain.User
 import club.happycupcake.commerce.auth.domain.UserRepository
 import club.happycupcake.commerce.auth.security.UserPrincipal
+import club.happycupcake.commerce.common.UuidV7
 import java.time.Instant
+import java.util.UUID
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -41,15 +43,16 @@ class AuditingAndHistoryTest(
 
     @Test
     fun `생성, 수정, soft delete가 작성자와 함께 이력에 남는다`() {
-        loginAs(userId = 99L)
+        val actor = UuidV7.generate()
+        loginAs(userId = actor)
 
-        val id = requireNotNull(userRepository.save(User("history@example.com", "처음")).id)
+        val id = userRepository.save(User("history@example.com", "처음")).id
         transactionTemplate.executeWithoutResult { userRepository.findById(id).orElseThrow().rename("바뀐 이름") }
         val renamed = userRepository.findById(id).orElseThrow()
         userRepository.delete(renamed)
 
-        assertThat(renamed.createdBy).isEqualTo(99L)
-        assertThat(renamed.updatedBy).isEqualTo(99L)
+        assertThat(renamed.createdBy).isEqualTo(actor)
+        assertThat(renamed.updatedBy).isEqualTo(actor)
         assertThat(renamed.updatedAt).isAfterOrEqualTo(renamed.createdAt)
 
         // soft delete: 조회되지 않지만 행은 남는다.
@@ -62,15 +65,16 @@ class AuditingAndHistoryTest(
         val revisions = userRepository.findRevisions(id).content
         assertThat(revisions.map { it.metadata.revisionType })
             .containsExactly(RevisionType.INSERT, RevisionType.UPDATE, RevisionType.DELETE)
-        assertThat(revisions.map { it.metadata.getDelegate<Revision>().actorId }).containsOnly(99L)
+        assertThat(revisions.map { it.metadata.getDelegate<Revision>().actorId }).containsOnly(actor)
         assertThat(revisions[1].entity.name).isEqualTo("바뀐 이름")
         assertThat(revisions[0].metadata.revisionInstant).isPresent
     }
 
     @Test
     fun `비밀번호를 바꾸면 바뀐 시각은 이력에 남고 해시는 남지 않는다`() {
-        loginAs(userId = 7L)
-        val id = requireNotNull(userRepository.save(User("password@example.com", "비번")).id)
+        val actor = UuidV7.generate()
+        loginAs(userId = actor)
+        val id = userRepository.save(User("password@example.com", "비번")).id
         val changedAt = Instant.parse("2026-12-15T00:00:00Z")
 
         transactionTemplate.executeWithoutResult { userRepository.findById(id).orElseThrow().changePassword("hash-1", changedAt) }
@@ -79,10 +83,10 @@ class AuditingAndHistoryTest(
         assertThat(revisions.map { it.metadata.revisionType }).containsExactly(RevisionType.INSERT, RevisionType.UPDATE)
         assertThat(revisions.map { it.entity.passwordChangedAt }).containsExactly(null, changedAt)
         assertThat(revisions.map { it.entity.passwordHash }).containsOnlyNulls()
-        assertThat(revisions[1].metadata.getDelegate<Revision>().actorId).isEqualTo(7L)
+        assertThat(revisions[1].metadata.getDelegate<Revision>().actorId).isEqualTo(actor)
     }
 
-    private fun loginAs(userId: Long) {
+    private fun loginAs(userId: UUID) {
         val principal = UserPrincipal(id = userId, email = "actor@example.com", passwordChangedAt = null, passwordHash = null)
         SecurityContextHolder.getContext().authentication =
             UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.authorities)

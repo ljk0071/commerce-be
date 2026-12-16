@@ -1,13 +1,12 @@
 package club.happycupcake.commerce.cart.domain
 
+import club.happycupcake.commerce.common.jpa.UnversionedEntity
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.EntityListeners
-import jakarta.persistence.GeneratedValue
-import jakarta.persistence.GenerationType
-import jakarta.persistence.Id
 import jakarta.persistence.Table
 import java.time.Instant
+import java.util.UUID
 import org.springframework.data.annotation.CreatedDate
 import org.springframework.data.annotation.LastModifiedDate
 import org.springframework.data.jpa.domain.support.AuditingEntityListener
@@ -19,16 +18,10 @@ import org.springframework.data.jpa.domain.support.AuditingEntityListener
 @Entity
 @Table(name = "carts")
 @EntityListeners(AuditingEntityListener::class)
-class Cart(userId: Long) {
-
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    @Column(name = "id", nullable = false, updatable = false)
-    var id: Long? = null
-        protected set
+class Cart(userId: UUID) : UnversionedEntity() {
 
     @Column(name = "user_id", nullable = false, updatable = false)
-    val userId: Long = userId
+    val userId: UUID = userId
 
     @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)

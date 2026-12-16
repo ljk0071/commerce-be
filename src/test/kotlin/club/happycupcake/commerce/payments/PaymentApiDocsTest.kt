@@ -2,6 +2,7 @@ package club.happycupcake.commerce.payments
 
 import club.happycupcake.commerce.catalog.CatalogTestData
 import club.happycupcake.commerce.docs.ApiDocs.document
+import club.happycupcake.commerce.docs.ApiDocs.idParameter
 import club.happycupcake.commerce.docs.ApiDocs.moneyFields
 import club.happycupcake.commerce.docs.ApiDocs.orderFields
 import club.happycupcake.commerce.docs.ApiDocs.problemFields
@@ -14,10 +15,8 @@ import club.happycupcake.commerce.support.SignedIn
 import club.happycupcake.commerce.support.TestUsers
 import club.happycupcake.commerce.support.signedIn
 import com.epages.restdocs.apispec.ResourceDocumentation.headerWithName
-import com.epages.restdocs.apispec.ResourceDocumentation.parameterWithName
 import com.epages.restdocs.apispec.ResourceSnippetParameters
 import com.epages.restdocs.apispec.Schema.Companion.schema
-import com.epages.restdocs.apispec.SimpleType
 import com.jayway.jsonpath.JsonPath
 import java.util.UUID
 import org.assertj.core.api.Assertions.assertThat
@@ -45,7 +44,7 @@ class PaymentApiDocsTest(
     @Autowired private val jdbc: JdbcTemplate,
 ) {
 
-    private data class Placed(val user: SignedIn, val orderId: Long, val tossOrderId: String, val amount: Long)
+    private data class Placed(val user: SignedIn, val orderId: UUID, val tossOrderId: String, val amount: Long)
 
     @Test
     fun startPaymentCheckout() {
@@ -125,7 +124,7 @@ class PaymentApiDocsTest(
         for ((name, price) in listOf("울 코트" to 189_000L, "니트 머플러" to 29_000L)) {
             val product = data.product(category, name = name, price = price)
             assertThat(
-                mvc.perform(put("/api/v1/cart/items/{productId}", product.id!!).signedIn(user).contentType(MediaType.APPLICATION_JSON).content("""{"quantity":1}""")),
+                mvc.perform(put("/api/v1/cart/items/{productId}", product.id).signedIn(user).contentType(MediaType.APPLICATION_JSON).content("""{"quantity":1}""")),
             ).hasStatus(HttpStatus.OK)
         }
         val order = mvc.perform(
@@ -133,7 +132,7 @@ class PaymentApiDocsTest(
                 .content("""{"shippingAddress":{"recipient":"김테스트","phone":"010-1234-5678","postalCode":"06236","address1":"서울시 강남구 테헤란로 1"}}"""),
         )
         val body = order.response.contentAsString
-        val orderId = JsonPath.read<Number>(body, "$.id").toLong()
+        val orderId = UUID.fromString(JsonPath.read<String>(body, "$.id"))
         val tossOrderId = jdbc.queryForObject("select toss_order_id from orders where id = ?", String::class.java, orderId)!!
         return Placed(user, orderId, tossOrderId, JsonPath.read<Number>(body, "$.total.amount").toLong())
     }
@@ -156,7 +155,7 @@ class PaymentApiDocsTest(
                     "결제 대기가 아니거나 결제 기한이 지났으면 409 `ORDER_NOT_PAYABLE`이다.",
             )
             .requestHeaders(xsrfHeader())
-            .pathParameters(parameterWithName("orderId").type(SimpleType.INTEGER).description("주문 id"))
+            .pathParameters(idParameter("orderId", "주문 id"))
             .responseSchema(schema(responseSchema))
             .responseFields(*responseFields)
             .build()
@@ -178,7 +177,7 @@ class PaymentApiDocsTest(
                 xsrfHeader(),
                 headerWithName("Idempotency-Key").description("UUID. 프론트엔드는 paymentKey로 만든 UUID v5를 써서 새로 고침해도 같은 값이 온다"),
             )
-            .pathParameters(parameterWithName("orderId").type(SimpleType.INTEGER).description("주문 id"))
+            .pathParameters(idParameter("orderId", "주문 id"))
             .requestSchema(schema("ConfirmPaymentRequest"))
             .requestFields(
                 fieldWithPath("paymentKey").type(JsonFieldType.STRING).description("토스가 준 결제 키. 공백 없는 ASCII 200자까지"),

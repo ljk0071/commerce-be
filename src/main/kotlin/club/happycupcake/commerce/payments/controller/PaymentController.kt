@@ -7,7 +7,6 @@ import club.happycupcake.commerce.orders.controller.dto.response.PaymentCheckout
 import club.happycupcake.commerce.orders.service.OrderExpiry
 import club.happycupcake.commerce.payments.service.PaymentService
 import jakarta.validation.Valid
-import jakarta.validation.constraints.Min
 import java.util.UUID
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.PathVariable
@@ -26,7 +25,7 @@ import org.springframework.web.bind.annotation.RestController
 class PaymentController(private val paymentService: PaymentService, private val expiry: OrderExpiry) {
 
     @PostMapping("/checkout")
-    fun startPaymentCheckout(@AuthenticationPrincipal principal: UserPrincipal, @PathVariable @Min(1) orderId: Long): PaymentCheckoutResponse {
+    fun startPaymentCheckout(@AuthenticationPrincipal principal: UserPrincipal, @PathVariable orderId: UUID): PaymentCheckoutResponse {
         expiry.expireOverdue(principal.id, orderId)
         return paymentService.startCheckout(principal.id, orderId)
     }
@@ -34,7 +33,7 @@ class PaymentController(private val paymentService: PaymentService, private val 
     @PostMapping("/confirm")
     fun confirmPayment(
         @AuthenticationPrincipal principal: UserPrincipal,
-        @PathVariable @Min(1) orderId: Long,
+        @PathVariable orderId: UUID,
         @RequestHeader("Idempotency-Key") idempotencyKey: UUID,
         @Valid @RequestBody body: ConfirmPaymentRequest,
     ): OrderResponse {

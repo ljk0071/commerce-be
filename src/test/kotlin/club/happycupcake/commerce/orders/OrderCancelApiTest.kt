@@ -119,7 +119,7 @@ class OrderCancelApiTest(
         assertThat(stock(product)).isEqualTo(4)
     }
 
-    private fun order(user: SignedIn, vararg items: Pair<Product, Int>): Long {
+    private fun order(user: SignedIn, vararg items: Pair<Product, Int>): UUID {
         for ((product, quantity) in items) {
             assertThat(
                 mvc.put().uri("/api/v1/cart/items/{id}", product.id).signedIn(user)
@@ -129,16 +129,16 @@ class OrderCancelApiTest(
         val result = mvc.post().uri("/api/v1/orders").signedIn(user).header("Idempotency-Key", UUID.randomUUID().toString())
             .contentType(MediaType.APPLICATION_JSON).content(ADDRESS_BODY).exchange()
         assertThat(result).hasStatus(HttpStatus.CREATED)
-        return JsonPath.read<Number>(result.response.contentAsString, "$.id").toLong()
+        return UUID.fromString(JsonPath.read<String>(result.response.contentAsString, "$.id"))
     }
 
-    private fun cancel(user: SignedIn, id: Long): MvcTestResult = mvc.post().uri("/api/v1/orders/{id}/cancel", id).signedIn(user).exchange()
+    private fun cancel(user: SignedIn, id: UUID): MvcTestResult = mvc.post().uri("/api/v1/orders/{id}/cancel", id).signedIn(user).exchange()
 
     private fun stock(product: Product): Int =
         jdbc.queryForObject("select stock_quantity from products where id = ?", Int::class.java, product.id)!!
 
     /** 주문의 변경 이력 수. 만들 때 하나, 상태가 바뀔 때마다 하나다. */
-    private fun revisions(orderId: Long): Int = jdbc.queryForObject("select count(*) from orders_aud where id = ?", Int::class.java, orderId)!!
+    private fun revisions(orderId: UUID): Int = jdbc.queryForObject("select count(*) from orders_aud where id = ?", Int::class.java, orderId)!!
 
     private companion object {
         const val ADDRESS_BODY =

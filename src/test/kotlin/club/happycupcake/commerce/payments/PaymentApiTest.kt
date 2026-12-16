@@ -41,7 +41,7 @@ class PaymentApiTest(
 ) {
 
     /** 주문 하나와 결제창에 넘길 값. */
-    private data class Placed(val user: SignedIn, val orderId: Long, val tossOrderId: String, val amount: Long)
+    private data class Placed(val user: SignedIn, val orderId: UUID, val tossOrderId: String, val amount: Long)
 
     @Test
     fun `결제창 값은 주문에서 만들고 customerKey는 사용자마다 같다`() {
@@ -292,7 +292,7 @@ class PaymentApiTest(
             .contentType(MediaType.APPLICATION_JSON).content(ADDRESS_BODY).exchange()
         assertThat(order).hasStatus(HttpStatus.CREATED)
         val orderBody = order.response.contentAsString
-        val orderId = JsonPath.read<Number>(orderBody, "$.id").toLong()
+        val orderId = UUID.fromString(JsonPath.read<String>(orderBody, "$.id"))
         val tossOrderId = jdbc.queryForObject("select toss_order_id from orders where id = ?", String::class.java, orderId)!!
         return Placed(user, orderId, tossOrderId, JsonPath.read<Number>(orderBody, "$.total.amount").toLong())
     }

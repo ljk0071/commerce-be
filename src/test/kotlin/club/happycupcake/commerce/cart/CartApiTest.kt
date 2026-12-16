@@ -3,10 +3,12 @@ package club.happycupcake.commerce.cart
 import club.happycupcake.commerce.TestcontainersConfiguration
 import club.happycupcake.commerce.cart.service.CartService
 import club.happycupcake.commerce.catalog.CatalogTestData
+import club.happycupcake.commerce.common.UuidV7
 import club.happycupcake.commerce.support.SignedIn
 import club.happycupcake.commerce.support.TestUsers
 import club.happycupcake.commerce.support.signedIn
 import com.jayway.jsonpath.JsonPath
+import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import org.assertj.core.api.Assertions.assertThat
@@ -67,9 +69,9 @@ class CartApiTest(
         val user = users.signUp()
         val product = data.product(data.category(), price = 12_000, maxPerOrder = 5)
 
-        set(user, product.id!!, 2)
-        set(user, product.id!!, 2)
-        val result = set(user, product.id!!, 3)
+        set(user, product.id, 2)
+        set(user, product.id, 2)
+        val result = set(user, product.id, 3)
 
         assertThat(result).hasStatus(HttpStatus.OK)
         assertThat(result).bodyJson().extractingPath("$.items").asArray().hasSize(1)
@@ -84,9 +86,9 @@ class CartApiTest(
         val first = data.product(category)
         val second = data.product(category)
 
-        set(user, first.id!!, 1)
-        set(user, second.id!!, 1)
-        val result = set(user, first.id!!, 4)
+        set(user, first.id, 1)
+        set(user, second.id, 1)
+        val result = set(user, first.id, 4)
 
         assertThat(productIds(result)).containsExactly(first.id, second.id)
     }
@@ -98,12 +100,12 @@ class CartApiTest(
         val shirt = data.product(category, price = 20_000)
         val pants = data.product(category, price = 15_000)
 
-        set(user, shirt.id!!, 1)
-        val below = set(user, pants.id!!, 2)
+        set(user, shirt.id, 1)
+        val below = set(user, pants.id, 2)
         assertThat(below).bodyJson().extractingPath("$.subtotal.amount").isEqualTo(50_000)
         assertThat(below).bodyJson().extractingPath("$.shippingFee.amount").isEqualTo(0)
 
-        val under = set(user, pants.id!!, 1)
+        val under = set(user, pants.id, 1)
         assertThat(under).bodyJson().extractingPath("$.itemCount").isEqualTo(2)
         assertThat(under).bodyJson().extractingPath("$.subtotal.amount").isEqualTo(35_000)
         assertThat(under).bodyJson().extractingPath("$.shippingFee.amount").isEqualTo(3_000)
@@ -111,22 +113,29 @@ class CartApiTest(
     }
 
     @Test
-    fun `maxPerOrder보다 많으면 400, 1보다 적으면 400, 재고보다 많으면 409 OUT_OF_STOCK, 없는 상품은 404다`() {
+    fun `maxPerOrder보다 많으면 400, 1보다 적으면 400, 재고보다 많으면 409 OUT_OF_STOCK, 없는 상품은 404, UUID가 아닌 상품 id는 400이다`() {
         val user = users.signUp()
         val category = data.category()
         val product = data.product(category, stockQuantity = 3, maxPerOrder = 5)
 
-        val overLimit = set(user, product.id!!, 6)
+        val overLimit = set(user, product.id, 6)
         assertThat(overLimit).hasStatus(HttpStatus.BAD_REQUEST)
         assertThat(overLimit).bodyJson().extractingPath("$.errors[0].field").isEqualTo("quantity")
 
-        assertThat(set(user, product.id!!, 0)).hasStatus(HttpStatus.BAD_REQUEST)
+        assertThat(set(user, product.id, 0)).hasStatus(HttpStatus.BAD_REQUEST)
 
-        val overStock = set(user, product.id!!, 4)
+        val overStock = set(user, product.id, 4)
         assertThat(overStock).hasStatus(HttpStatus.CONFLICT)
         assertThat(overStock).bodyJson().extractingPath("$.code").isEqualTo("OUT_OF_STOCK")
 
-        assertThat(set(user, Long.MAX_VALUE, 1)).hasStatus(HttpStatus.NOT_FOUND)
+        assertThat(set(user, UuidV7.generate(), 1)).hasStatus(HttpStatus.NOT_FOUND)
+        for (path in listOf("/api/v1/cart/items/0", "/api/v1/cart/items/not-a-uuid")) {
+            val notUuid = mvc.put().uri(path).signedIn(user).contentType(MediaType.APPLICATION_JSON).content("""{"quantity":1}""").exchange()
+            assertThat(notUuid).describedAs(path).hasStatus(HttpStatus.BAD_REQUEST)
+            assertThat(notUuid).describedAs(path).bodyJson().extractingPath("$.code").isEqualTo("VALIDATION_FAILED")
+            assertThat(notUuid).describedAs(path).bodyJson().extractingPath("$.errors[0].field").isEqualTo("productId")
+        }
+        assertThat(mvc.delete().uri("/api/v1/cart/items/abc").signedIn(user).exchange()).hasStatus(HttpStatus.BAD_REQUEST)
         assertThat(cart(user)).bodyJson().extractingPath("$.items").asArray().isEmpty()
     }
 
@@ -135,7 +144,7 @@ class CartApiTest(
         val user = users.signUp()
         val product = data.product(data.category(), stockQuantity = 8, maxPerOrder = 5)
 
-        val before = set(user, product.id!!, 4)
+        val before = set(user, product.id, 4)
         assertThat(before).bodyJson().extractingPath("$.items[0].maxQuantity").isEqualTo(5)
 
         jdbc.update("update products set stock_quantity = 2 where id = ?", product.id)
@@ -154,11 +163,11 @@ class CartApiTest(
         val category = data.category()
         val keep = data.product(category)
         val drop = data.product(category)
-        set(user, keep.id!!, 1)
-        set(user, drop.id!!, 1)
+        set(user, keep.id, 1)
+        set(user, drop.id, 1)
 
-        assertThat(productIds(remove(user, drop.id!!))).containsExactly(keep.id)
-        assertThat(productIds(remove(user, drop.id!!))).containsExactly(keep.id)
+        assertThat(productIds(remove(user, drop.id))).containsExactly(keep.id)
+        assertThat(productIds(remove(user, drop.id))).containsExactly(keep.id)
     }
 
     @Test
@@ -166,22 +175,22 @@ class CartApiTest(
         val user = users.signUp()
         val category = data.category()
         val (a, b, c) = (1..3).map { data.product(category) }
-        listOf(a, b, c).forEach { set(user, it.id!!, 1) }
+        listOf(a, b, c).forEach { set(user, it.id, 1) }
 
-        val result = mvc.delete().uri("/api/v1/cart/items?productId=${a.id}&productId=${a.id}&productId=${c.id}&productId=${Long.MAX_VALUE}")
+        val result = mvc.delete().uri("/api/v1/cart/items?productId=${a.id}&productId=${a.id}&productId=${c.id}&productId=${UuidV7.generate()}")
             .signedIn(user).exchange()
 
         assertThat(productIds(result)).containsExactly(b.id)
     }
 
     @Test
-    fun `여러 개 지우기에서 id가 없거나 100개를 넘거나 1보다 작은 값이 있으면 400이고 아무것도 지우지 않는다`() {
+    fun `여러 개 지우기에서 id가 없거나 100개를 넘거나 UUID가 아닌 값이 있으면 400이고 아무것도 지우지 않는다`() {
         val user = users.signUp()
         val product = data.product(data.category())
-        set(user, product.id!!, 1)
+        set(user, product.id, 1)
 
-        val tooMany = (1..101).joinToString("&") { "productId=$it" }
-        for (query in listOf("", "productId=", tooMany, "productId=${product.id}&productId=0")) {
+        val tooMany = (1..101).joinToString("&") { "productId=${UuidV7.generate()}" }
+        for (query in listOf("", "productId=", tooMany, "productId=${product.id}&productId=0", "productId=${product.id}&productId=abc")) {
             val result = mvc.delete().uri("/api/v1/cart/items?$query").signedIn(user).exchange()
             assertThat(result).describedAs(query.take(30)).hasStatus(HttpStatus.BAD_REQUEST)
             assertThat(result).describedAs(query.take(30)).bodyJson().extractingPath("$.code").isEqualTo("VALIDATION_FAILED")
@@ -198,7 +207,7 @@ class CartApiTest(
 
         val pool = Executors.newFixedThreadPool(8)
         try {
-            pool.invokeAll(products.map { p -> Callable { cartService.setItem(user.userId, p.id!!, 1) } }).forEach { it.get() }
+            pool.invokeAll(products.map { p -> Callable { cartService.setItem(user.userId, p.id, 1) } }).forEach { it.get() }
         } finally {
             pool.shutdown()
         }
@@ -207,17 +216,17 @@ class CartApiTest(
         assertThat(jdbc.queryForObject("select count(*) from carts where user_id = ?", Int::class.java, user.userId)).isEqualTo(1)
     }
 
-    private fun set(user: SignedIn, productId: Long, quantity: Int): MvcTestResult =
+    private fun set(user: SignedIn, productId: UUID, quantity: Int): MvcTestResult =
         mvc.put().uri("/api/v1/cart/items/{id}", productId).signedIn(user)
             .contentType(MediaType.APPLICATION_JSON).content("""{"quantity":$quantity}""").exchange()
 
-    private fun remove(user: SignedIn, productId: Long): MvcTestResult =
+    private fun remove(user: SignedIn, productId: UUID): MvcTestResult =
         mvc.delete().uri("/api/v1/cart/items/{id}", productId).signedIn(user).exchange()
 
     private fun cart(user: SignedIn): MvcTestResult = mvc.get().uri("/api/v1/cart").signedIn(user).exchange()
 
-    private fun productIds(result: MvcTestResult): List<Long> {
+    private fun productIds(result: MvcTestResult): List<UUID> {
         assertThat(result).hasStatus(HttpStatus.OK)
-        return JsonPath.read<List<Number>>(result.response.contentAsString, "$.items[*].productId").map { it.toLong() }
+        return JsonPath.read<List<String>>(result.response.contentAsString, "$.items[*].productId").map(UUID::fromString)
     }
 }

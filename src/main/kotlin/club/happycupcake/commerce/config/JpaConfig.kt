@@ -4,6 +4,7 @@ import club.happycupcake.commerce.common.jpa.SecurityAuditorAware
 import java.time.Clock
 import java.time.Instant
 import java.util.Optional
+import java.util.UUID
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.data.auditing.DateTimeProvider
@@ -28,5 +29,5 @@ class JpaConfig {
     fun auditingDateTimeProvider(clock: Clock): DateTimeProvider = DateTimeProvider { Optional.of(Instant.now(clock)) }
 
     @Bean
-    fun auditorAware(): AuditorAware<Long> = SecurityAuditorAware()
+    fun auditorAware(): AuditorAware<UUID> = SecurityAuditorAware()
 }

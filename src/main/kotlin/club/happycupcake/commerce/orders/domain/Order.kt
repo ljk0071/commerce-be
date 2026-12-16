@@ -12,6 +12,7 @@ import jakarta.persistence.JoinColumn
 import jakarta.persistence.OrderColumn
 import jakarta.persistence.Table
 import java.time.Instant
+import java.util.UUID
 import org.hibernate.envers.Audited
 import org.hibernate.envers.NotAudited
 
@@ -23,7 +24,8 @@ import org.hibernate.envers.NotAudited
 @Table(name = "orders")
 @Audited
 class Order(
-    userId: Long,
+    userId: UUID,
+    orderNumber: String,
     tossOrderId: String,
     lines: List<OrderLine>,
     shippingFee: Long,
@@ -37,7 +39,11 @@ class Order(
     }
 
     @Column(name = "user_id", nullable = false, updatable = false)
-    val userId: Long = userId
+    val userId: UUID = userId
+
+    /** 사람이 읽는 주문번호. 예 `20261124-000123`. 주문마다 한 번 만들고 바꾸지 않는다. 만드는 방법은 `OrderService`에 있다. */
+    @Column(name = "order_number", nullable = false, updatable = false, length = 30)
+    val orderNumber: String = orderNumber
 
     /** 토스에 넘기는 주문 id. 주문마다 한 번 만들고 바꾸지 않는다. */
     @Column(name = "toss_order_id", nullable = false, updatable = false, length = 64)

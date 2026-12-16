@@ -18,12 +18,12 @@ enum class IdempotentOperation { CREATE_ORDER, CONFIRM_PAYMENT }
 class IdempotencyRecords(private val jdbc: JdbcClient, private val jsonMapper: JsonMapper) {
 
     /** 이미 처리한 요청. [orderId]는 그 요청이 만들거나 바꾼 주문이다. */
-    data class Previous(val operation: IdempotentOperation, val requestHash: String, val orderId: Long?)
+    data class Previous(val operation: IdempotentOperation, val requestHash: String, val orderId: UUID?)
 
     /**
      * 키를 차지한다. 차지했으면 null이고, 이미 있던 키면 그 기록이다. 같은 키의 다른 트랜잭션이 진행 중이면 그 트랜잭션이 끝날 때까지 기다린다.
      */
-    fun claim(userId: Long, key: UUID, operation: IdempotentOperation, requestHash: String): Previous? {
+    fun claim(userId: UUID, key: UUID, operation: IdempotentOperation, requestHash: String): Previous? {
         val inserted =
             jdbc.sql(
                 """
@@ -45,14 +45,14 @@ class IdempotencyRecords(private val jdbc: JdbcClient, private val jsonMapper: J
                 Previous(
                     operation = IdempotentOperation.valueOf(rs.getString("operation")),
                     requestHash = rs.getString("request_hash"),
-                    orderId = rs.getObject("order_id", java.lang.Long::class.java)?.toLong(),
+                    orderId = rs.getObject("order_id", UUID::class.java),
                 )
             }
             .single()
     }
 
     /** 키 행에 처리 결과인 주문을 적는다. */
-    fun complete(userId: Long, key: UUID, orderId: Long) {
+    fun complete(userId: UUID, key: UUID, orderId: UUID) {
         jdbc.sql("update idempotency_record set order_id = :orderId where user_id = :userId and idempotency_key = :key")
             .param("orderId", orderId)
             .param("userId", userId)

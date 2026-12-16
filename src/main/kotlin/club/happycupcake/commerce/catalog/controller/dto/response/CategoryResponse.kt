@@ -12,7 +12,7 @@ import jakarta.validation.constraints.Pattern
 data class CategoryResponse(
     @param:JsonProperty("id", required = true)
     @get:JsonProperty("id", required = true)
-    val id: Long,
+    val id: java.util.UUID,
     @get:Pattern(regexp = CatalogConstraints.CategoryResponse.SLUG_PATTERN)
     @param:JsonProperty("slug", required = true)
     @get:JsonProperty("slug", required = true)

@@ -59,7 +59,7 @@ class OrderService(
      * 장바구니 전체로 주문을 만든다. 한 트랜잭션에서 키를 차지하고, 장바구니를 잠그고, 재고를 예약하고, 주문을 넣고, 장바구니를 비운다.
      * 어느 단계든 실패하면 롤백해 키 행까지 남지 않는다.
      */
-    fun createOrder(userId: Long, idempotencyKey: UUID, request: CreateOrderRequest): Created {
+    fun createOrder(userId: UUID, idempotencyKey: UUID, request: CreateOrderRequest): Created {
         val requestHash = idempotencyRecords.hash(request)
         idempotencyRecords.claim(userId, idempotencyKey, IdempotentOperation.CREATE_ORDER, requestHash)?.let { previous ->
             if (previous.operation != IdempotentOperation.CREATE_ORDER || previous.requestHash != requestHash) {
@@ -70,10 +70,10 @@ class OrderService(
         }
 
         val cart = cartService.lock(userId)
-        val items = cartItemRepository.findAllByCartIdOrderByIdAsc(requireNotNull(cart.id))
+        val items = cartItemRepository.findAllByCartIdOrderByIdAsc(cart.id)
         if (items.isEmpty()) throw CartEmptyException()
 
-        val products = productRepository.findAllById(items.map { it.productId }).associateBy { requireNotNull(it.id) }
+        val products = productRepository.findAllById(items.map { it.productId }).associateBy { it.id }
         for (item in items.sortedBy { it.productId }) {
             val product = products[item.productId] ?: throw OutOfStockException("주문하려는", 0)
             if (productRepository.reserveStock(item.productId, item.quantity) == 0) {
@@ -92,6 +92,7 @@ class OrderService(
             orderRepository.saveAndFlush(
                 Order(
                     userId = userId,
+                    orderNumber = orderNumber(now),
                     tossOrderId = tossOrderId(now),
                     lines = lines,
                     shippingFee = shipping.feeFor(subtotal),
@@ -99,20 +100,20 @@ class OrderService(
                     paymentDueAt = now.plus(properties.paymentWindow),
                 ),
             )
-        idempotencyRecords.complete(userId, idempotencyKey, requireNotNull(order.id))
+        idempotencyRecords.complete(userId, idempotencyKey, order.id)
         val response = responses.toResponse(order)
-        cartItemRepository.deleteAllByCartId(requireNotNull(cart.id))
+        cartItemRepository.deleteAllByCartId(cart.id)
         return Created(response, created = true)
     }
 
     /** 최신 주문 먼저(createdAt 내림차순, 같으면 id 내림차순). */
     @Transactional(readOnly = true)
-    fun listOrders(userId: Long, page: Int, size: Int): Page<OrderSummaryResponse> =
+    fun listOrders(userId: UUID, page: Int, size: Int): Page<OrderSummaryResponse> =
         orderRepository.findAllByUserId(userId, PageRequest.of(page, size, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))))
             .map(responses::toSummary)
 
     @Transactional(readOnly = true)
-    fun getOrder(userId: Long, orderId: Long): OrderResponse =
+    fun getOrder(userId: UUID, orderId: UUID): OrderResponse =
         responses.toResponse(orderRepository.findByIdAndUserId(orderId, userId) ?: throw OrderNotFoundException())
 
     /**
@@ -121,7 +122,7 @@ class OrderService(
      * 환불이나 승인 조회가 실패해 500으로 끝나도 그때까지 토스에서 확인한 결제 상태(승인, 거절)는 커밋한다.
      */
     @Transactional(noRollbackFor = [RefundFailedException::class, CancelPaymentUnknownException::class])
-    fun cancelOrder(userId: Long, orderId: Long): OrderResponse {
+    fun cancelOrder(userId: UUID, orderId: UUID): OrderResponse {
         val order = orderRepository.findForUpdateByIdAndUserId(orderId, userId) ?: throw OrderNotFoundException()
         if (order.status == OrderStatus.CANCELLED) return responses.toResponse(order)
         if (!order.status.allows(OrderAction.CANCEL)) throw OrderNotCancellableException(order.status)
@@ -137,7 +138,7 @@ class OrderService(
      */
     private fun settleUnknownApprovals(order: Order) {
         val now = Instant.now(clock)
-        for (payment in paymentRepository.findAllByOrderIdAndStatus(requireNotNull(order.id), PaymentStatus.CONFIRMING)) {
+        for (payment in paymentRepository.findAllByOrderIdAndStatus(order.id, PaymentStatus.CONFIRMING)) {
             when (approvals.settle(order, payment, now)) {
                 // 남은 승인 시도가 뒤늦게 승인되면 정리 작업이 주문에 쓰이지 않은 결제로 환불한다.
                 UnknownApprovals.Settled.PAID -> return
@@ -152,13 +153,21 @@ class OrderService(
      * 환불이 실패하면 500이고 주문은 PAID 그대로다. 환불 없이 취소만 되는 상태를 만들지 않는다.
      */
     private fun refund(order: Order) {
-        val payment = paymentRepository.findOrderPayment(requireNotNull(order.id))
+        val payment = paymentRepository.findOrderPayment(order.id)
             ?: error("paid order ${order.id} has no approved payment")
         if (payment.status == PaymentStatus.DONE) {
             if (!toss.cancel(payment.paymentKey, REFUND_REASON)) throw RefundFailedException()
             payment.refund()
         }
     }
+
+    /**
+     * 사람이 읽는 주문번호. 주문한 날짜([OrderProperties.timeZone])와 DB 시퀀스 `order_number_seq`의 번호로 만든다. 예 `20261124-000123`.
+     * 예전에는 숫자 주문 id를 썼다. id가 UUID가 된 뒤에도 같은 모양이 나오도록 번호만 시퀀스에서 받는다. 시퀀스는 여러 서버가 동시에 불러도
+     * 겹치지 않고 잠그지 않는다. 롤백한 주문의 번호는 돌려받지 않아 번호 사이가 빌 수 있다. 6자리를 넘으면 그대로 길어진다.
+     */
+    private fun orderNumber(now: Instant): String =
+        "${DAY.format(now.atZone(properties.timeZone))}-${orderRepository.nextOrderNumber().toString().padStart(6, '0')}"
 
     /**
      * 토스에 넘길 주문 id. 주문마다 달라야 하고 `^[A-Za-z0-9_-]{6,64}$`다. 날짜 뒤에 난수를 붙여, DB를 초기화해도 누구나 쓰는 문서용 테스트 키에서

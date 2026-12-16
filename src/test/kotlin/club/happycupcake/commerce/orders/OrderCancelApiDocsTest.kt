@@ -2,6 +2,7 @@ package club.happycupcake.commerce.orders
 
 import club.happycupcake.commerce.catalog.CatalogTestData
 import club.happycupcake.commerce.docs.ApiDocs.document
+import club.happycupcake.commerce.docs.ApiDocs.idParameter
 import club.happycupcake.commerce.docs.ApiDocs.orderFields
 import club.happycupcake.commerce.docs.ApiDocs.problemFields
 import club.happycupcake.commerce.docs.ApiDocs.xsrfHeader
@@ -9,10 +10,8 @@ import club.happycupcake.commerce.docs.ApiDocsTest
 import club.happycupcake.commerce.support.SignedIn
 import club.happycupcake.commerce.support.TestUsers
 import club.happycupcake.commerce.support.signedIn
-import com.epages.restdocs.apispec.ResourceDocumentation.parameterWithName
 import com.epages.restdocs.apispec.ResourceSnippetParameters
 import com.epages.restdocs.apispec.Schema.Companion.schema
-import com.epages.restdocs.apispec.SimpleType
 import com.jayway.jsonpath.JsonPath
 import java.util.UUID
 import org.assertj.core.api.Assertions.assertThat
@@ -56,16 +55,16 @@ class OrderCancelApiDocsTest(
             .apply(document("cancelOrder-not-cancellable", cancelOrder("Problem", *problemFields())))
     }
 
-    private fun order(user: SignedIn): Long {
+    private fun order(user: SignedIn): UUID {
         val product = data.product(data.category(), name = "울 코트", price = 189_000)
         assertThat(
-            mvc.perform(put("/api/v1/cart/items/{productId}", product.id!!).signedIn(user).contentType(MediaType.APPLICATION_JSON).content("""{"quantity":1}""")),
+            mvc.perform(put("/api/v1/cart/items/{productId}", product.id).signedIn(user).contentType(MediaType.APPLICATION_JSON).content("""{"quantity":1}""")),
         ).hasStatus(HttpStatus.OK)
         val result = mvc.perform(
             post("/api/v1/orders").signedIn(user).header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON)
                 .content("""{"shippingAddress":{"recipient":"김테스트","phone":"010-1234-5678","postalCode":"06236","address1":"서울시 강남구 테헤란로 1"}}"""),
         )
-        return JsonPath.read<Number>(result.response.contentAsString, "$.id").toLong()
+        return UUID.fromString(JsonPath.read<String>(result.response.contentAsString, "$.id"))
     }
 
     companion object {
@@ -81,7 +80,7 @@ class OrderCancelApiDocsTest(
                         "환불이 실패하면 500 `INTERNAL_ERROR`이고 주문은 `PAID` 그대로다.",
                 )
                 .requestHeaders(xsrfHeader())
-                .pathParameters(parameterWithName("orderId").type(SimpleType.INTEGER).description("주문 id"))
+                .pathParameters(idParameter("orderId", "주문 id"))
                 .responseSchema(schema(responseSchema))
                 .responseFields(*responseFields)
                 .build()

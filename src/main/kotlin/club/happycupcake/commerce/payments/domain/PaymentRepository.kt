@@ -2,19 +2,20 @@ package club.happycupcake.commerce.payments.domain
 
 import club.happycupcake.commerce.common.jpa.Keyset
 import java.time.Instant
+import java.util.UUID
 import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Query
 
-interface PaymentRepository : JpaRepository<Payment, Long> {
+interface PaymentRepository : JpaRepository<Payment, UUID> {
 
     fun findByPaymentKey(paymentKey: String): Payment?
 
-    fun findAllByOrderIdAndStatus(orderId: Long, status: PaymentStatus): List<Payment>
+    fun findAllByOrderIdAndStatus(orderId: UUID, status: PaymentStatus): List<Payment>
 
     /** 결제의 주문 id. 엔티티를 읽지 않으므로 영속성 컨텍스트에 결제가 남지 않는다. */
     @Query("select p.orderId from Payment p where p.id = :id")
-    fun findOrderIdById(id: Long): Long?
+    fun findOrderIdById(id: UUID): UUID?
 
     /**
      * 결과를 모른 채 마지막 시도가 [before]보다 오래된 승인 시도. 정리 작업이 (afterAt, afterId) 다음부터 (시도 시각, id) 순서로 하나씩 처리한다.
@@ -27,11 +28,11 @@ interface PaymentRepository : JpaRepository<Payment, Long> {
         order by p.attemptedAt, p.id
         """,
     )
-    fun findStaleConfirming(before: Instant, afterAt: Instant, afterId: Long, pageable: Pageable): List<Keyset>
+    fun findStaleConfirming(before: Instant, afterAt: Instant, afterId: UUID, pageable: Pageable): List<Keyset>
 
     /** 환불해야 하는데 아직 환불하지 못한 결제. 정리 작업이 [afterId] 다음부터 id 순서로 다시 시도한다. */
     @Query("select p.id from Payment p where p.status = 'DONE' and p.refundRequired = true and p.id > :afterId order by p.id")
-    fun findRefundRequiredIds(afterId: Long, pageable: Pageable): List<Long>
+    fun findRefundRequiredIds(afterId: UUID, pageable: Pageable): List<UUID>
 
     /**
      * 주문의 승인된 결제. 첫째가 주문의 결제다. 환불하지 않은 것, 주문에 쓰인 것(환불할 결제가 아닌 것), 먼저 승인된 것, id 순이다.
@@ -43,8 +44,8 @@ interface PaymentRepository : JpaRepository<Payment, Long> {
         order by case when p.status = 'CANCELLED' then 1 else 0 end, p.refundRequired, p.approvedAt, p.id
         """,
     )
-    fun findApprovedByOrderId(orderId: Long): List<Payment>
+    fun findApprovedByOrderId(orderId: UUID): List<Payment>
 }
 
 /** 주문의 결제([PaymentRepository.findApprovedByOrderId]의 첫째). 승인된 결제가 없으면 null이다. */
-fun PaymentRepository.findOrderPayment(orderId: Long): Payment? = findApprovedByOrderId(orderId).firstOrNull()
+fun PaymentRepository.findOrderPayment(orderId: UUID): Payment? = findApprovedByOrderId(orderId).firstOrNull()

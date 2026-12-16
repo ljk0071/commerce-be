@@ -7,6 +7,7 @@ import jakarta.persistence.EnumType
 import jakarta.persistence.Enumerated
 import jakarta.persistence.Table
 import java.time.Instant
+import java.util.UUID
 import org.hibernate.envers.Audited
 
 /** 결제 상태. [CONFIRMING]은 승인을 요청했지만 결과를 아직 모르는 상태다. */
@@ -19,10 +20,10 @@ enum class PaymentStatus { CONFIRMING, DONE, REJECTED, CANCELLED }
 @Entity
 @Table(name = "payments")
 @Audited
-class Payment(orderId: Long, paymentKey: String, tossOrderId: String, amount: Long, attemptedAt: Instant) : BaseEntity() {
+class Payment(orderId: UUID, paymentKey: String, tossOrderId: String, amount: Long, attemptedAt: Instant) : BaseEntity() {
 
     @Column(name = "order_id", nullable = false, updatable = false)
-    val orderId: Long = orderId
+    val orderId: UUID = orderId
 
     @Column(name = "payment_key", nullable = false, updatable = false, length = 200)
     val paymentKey: String = paymentKey

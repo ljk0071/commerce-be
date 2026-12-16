@@ -2,9 +2,12 @@ package club.happycupcake.commerce.docs
 
 import club.happycupcake.commerce.TestcontainersConfiguration
 import com.epages.restdocs.apispec.HeaderDescriptorWithType
+import com.epages.restdocs.apispec.ParameterDescriptorWithType
 import com.epages.restdocs.apispec.ResourceDocumentation.headerWithName
+import com.epages.restdocs.apispec.ResourceDocumentation.parameterWithName
 import com.epages.restdocs.apispec.ResourceDocumentation.resource
 import com.epages.restdocs.apispec.ResourceSnippetParameters
+import com.epages.restdocs.apispec.SimpleType
 import org.springframework.boot.restdocs.test.autoconfigure.AutoConfigureRestDocs
 import org.springframework.boot.restdocs.test.autoconfigure.RestDocsMockMvcConfigurationCustomizer
 import org.springframework.boot.test.context.SpringBootTest
@@ -12,11 +15,14 @@ import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
+import org.springframework.restdocs.constraints.Constraint
 import org.springframework.restdocs.mockmvc.MockMvcRestDocumentation
 import org.springframework.restdocs.operation.preprocess.Preprocessors.prettyPrint
 import org.springframework.restdocs.payload.FieldDescriptor
 import org.springframework.restdocs.payload.JsonFieldType
 import org.springframework.restdocs.payload.PayloadDocumentation.fieldWithPath
+import org.springframework.restdocs.snippet.Attributes
+import org.springframework.restdocs.snippet.Attributes.key
 import org.springframework.test.web.servlet.ResultHandler
 
 /**
@@ -45,6 +51,23 @@ class ApiDocsTestConfiguration {
 }
 
 object ApiDocs {
+
+    /**
+     * id의 모양. 계약은 `type: string, format: uuid`다. restdocs-api-spec 0.20.2는 OpenAPI `format`을 쓰지 못하므로 같은 뜻의 `pattern`을 남긴다.
+     * 필드 스키마는 `javax.validation.constraints.Pattern` 이름만 읽고 파라미터는 javax와 jakarta를 모두 읽어서 javax 이름을 쓴다.
+     */
+    const val UUID_PATTERN = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+
+    private fun uuidPattern(): Attributes.Attribute =
+        key("validationConstraints").value(listOf(Constraint("javax.validation.constraints.Pattern", mapOf("regexp" to UUID_PATTERN))))
+
+    /** 응답의 id 필드. 문자열이고 [UUID_PATTERN] 모양이다. */
+    fun idField(path: String, description: String): FieldDescriptor =
+        fieldWithPath(path).type(JsonFieldType.STRING).description("$description. UUIDv7 문자열").attributes(uuidPattern())
+
+    /** 경로와 쿼리의 id. UUID 형식이 아니면 400 `VALIDATION_FAILED`다. */
+    fun idParameter(name: String, description: String): ParameterDescriptorWithType =
+        parameterWithName(name).type(SimpleType.STRING).description("$description. UUID 형식이 아니면 400").attributes(uuidPattern())
 
     /** 같은 경로와 메서드의 스니펫은 OpenAPI 문서에서 한 operation으로 합쳐지고, 각 스니펫이 응답 예시 하나가 된다. */
     fun document(identifier: String, parameters: ResourceSnippetParameters): ResultHandler =
@@ -101,14 +124,14 @@ object ApiDocs {
 
     fun categoryFields(prefix: String): Array<FieldDescriptor> =
         arrayOf(
-            fieldWithPath("${prefix}id").type(JsonFieldType.NUMBER).description("카테고리 id"),
+            idField("${prefix}id", "카테고리 id"),
             fieldWithPath("${prefix}slug").type(JsonFieldType.STRING).description("상품 목록 `category` 필터에 쓰는 값"),
             fieldWithPath("${prefix}name").type(JsonFieldType.STRING).description("카테고리 이름"),
         )
 
     fun productSummaryFields(prefix: String): Array<FieldDescriptor> =
         arrayOf(
-            fieldWithPath("${prefix}id").type(JsonFieldType.NUMBER).description("상품 id"),
+            idField("${prefix}id", "상품 id"),
             fieldWithPath("${prefix}brand").type(JsonFieldType.STRING).description("브랜드 이름"),
             fieldWithPath("${prefix}name").type(JsonFieldType.STRING).description("상품명"),
             *moneyFields("${prefix}price", "지금 파는 가격. 할인 중이면 할인가"),
@@ -132,15 +155,15 @@ object ApiDocs {
     /** `OrderResponse`. 주문을 돌려주는 모든 API가 같이 쓴다. */
     fun orderFields(): Array<FieldDescriptor> =
         arrayOf(
-            fieldWithPath("id").type(JsonFieldType.NUMBER).description("주문 id"),
-            fieldWithPath("orderNumber").type(JsonFieldType.STRING).description("주문번호. 만든 날짜와 id. 예 `20261124-000123`"),
+            idField("id", "주문 id"),
+            fieldWithPath("orderNumber").type(JsonFieldType.STRING).description("주문번호. 주문한 날짜와 일련번호. 예 `20261124-000123`"),
             fieldWithPath("status").type(JsonFieldType.STRING).description(ORDER_STATUS),
             fieldWithPath("createdAt").type(JsonFieldType.STRING).description("주문한 시각. ISO-8601, 오프셋 포함"),
             fieldWithPath("paymentDueAt").type(JsonFieldType.STRING).description("결제 기한. `PENDING_PAYMENT`일 때만 값이 있고 그 밖에는 null").optional(),
             fieldWithPath("paidAt").type(JsonFieldType.STRING).description("결제한 시각. 결제 전이면 null").optional(),
             fieldWithPath("cancelledAt").type(JsonFieldType.STRING).description("취소한 시각. 취소 전이면 null").optional(),
             fieldWithPath("lines").type(JsonFieldType.ARRAY).description("장바구니에 담은 순서대로. 주문할 때의 상품명, 사진, 가격이다"),
-            fieldWithPath("lines[].productId").type(JsonFieldType.NUMBER).description("상품 id"),
+            idField("lines[].productId", "상품 id"),
             fieldWithPath("lines[].name").type(JsonFieldType.STRING).description("주문할 때의 상품명"),
             *imageFields("lines[].thumbnail"),
             *moneyFields("lines[].unitPrice", "주문할 때의 가격"),

@@ -4,6 +4,7 @@ import club.happycupcake.commerce.auth.domain.User
 import club.happycupcake.commerce.auth.domain.UserRepository
 import java.time.Clock
 import java.time.Instant
+import java.util.UUID
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Service
@@ -45,7 +46,7 @@ class SocialAccounts(
         jdbc.sql("delete from social_accounts where provider = ? and subject = ?").params(profile.provider.value, profile.subject).update()
         val user = userRepository.saveAndFlush(User(email = profile.email, name = profile.name))
         jdbc.sql("insert into social_accounts (provider, subject, user_id, created_at) values (?, ?, ?, ?)")
-            .params(profile.provider.value, profile.subject, requireNotNull(user.id), java.sql.Timestamp.from(Instant.now(clock)))
+            .params(profile.provider.value, profile.subject, user.id, java.sql.Timestamp.from(Instant.now(clock)))
             .update()
         return Result.SignedIn(user)
     }
@@ -53,7 +54,7 @@ class SocialAccounts(
     private fun linkedUser(profile: SocialProfile): User? =
         jdbc.sql("select user_id from social_accounts where provider = ? and subject = ?")
             .params(profile.provider.value, profile.subject)
-            .query(Long::class.java)
+            .query(UUID::class.java)
             .optional()
             .flatMap(userRepository::findById)
             .orElse(null)
