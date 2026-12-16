@@ -12,6 +12,7 @@ import club.happycupcake.commerce.orders.domain.Order
 import club.happycupcake.commerce.orders.domain.OrderStatus
 import club.happycupcake.commerce.payments.domain.Payment
 import club.happycupcake.commerce.payments.domain.PaymentRepository
+import club.happycupcake.commerce.payments.domain.findOrderPayment
 import java.net.URI
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -57,7 +58,7 @@ class OrderResponses(private val properties: OrderProperties, private val paymen
                         memo = it.memo,
                     )
                 },
-            payment = order.paidAt?.let { paymentRepository.findFirstByOrderIdAndApprovedAtIsNotNull(requireNotNull(order.id)) }?.let(::payment),
+            payment = order.paidAt?.let { paymentRepository.findOrderPayment(requireNotNull(order.id)) }?.let(::payment),
             allowedActions = order.status.allowedActions.map { OrderResponse.AllowedActions.valueOf(it.name) },
         )
 

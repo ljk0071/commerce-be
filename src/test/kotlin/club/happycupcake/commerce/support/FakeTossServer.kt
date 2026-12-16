@@ -8,6 +8,7 @@ import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import org.springframework.beans.factory.DisposableBean
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
@@ -28,6 +29,8 @@ import tools.jackson.databind.json.JsonMapper
  * | `norefund_`   | 200, `DONE`. 취소는 403 `NOT_CANCELABLE_PAYMENT`  | 그 결제                   |
  * | `precanceled_`| 200, `DONE`. 취소는 400 `ALREADY_CANCELED_PAYMENT` | 그 결제                  |
  * | 그 밖         | 200, `DONE`, 카드                                | 그 결제                   |
+ *
+ * 접두사와 따로 [outage], [busyCancels], [onLookUp]으로 paymentKey 하나의 응답을 바꿀 수 있다.
  */
 class FakeTossServer : DisposableBean {
 
@@ -36,6 +39,9 @@ class FakeTossServer : DisposableBean {
     private val json = JsonMapper.builder().build()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val payments = ConcurrentHashMap<String, Map<String, Any?>>()
+    private val outages = ConcurrentHashMap<String, Boolean>()
+    private val busyCancels = ConcurrentHashMap<String, AtomicInteger>()
+    private val lookUpHooks = ConcurrentHashMap<String, () -> Unit>()
 
     /** 받은 요청. 테스트마다 다른 paymentKey를 쓰므로 [requestsFor]로 걸러 본다. */
     val requests: MutableList<Recorded> = CopyOnWriteArrayList()
@@ -63,12 +69,39 @@ class FakeTossServer : DisposableBean {
             )
     }
 
+    /** [recover]까지 그 결제의 요청에 500으로 답한다. [cancelOnly]면 취소만 500이다. */
+    fun outage(paymentKey: String, cancelOnly: Boolean = false) {
+        outages[paymentKey] = cancelOnly
+    }
+
+    fun recover(paymentKey: String) {
+        outages.remove(paymentKey)
+    }
+
+    /** 그 결제의 취소 요청 [times]번에 409 `IDEMPOTENT_REQUEST_PROCESSING`으로 답한다. 같은 키의 첫 요청이 아직 처리 중인 경우다. */
+    fun busyCancels(paymentKey: String, times: Int) {
+        busyCancels[paymentKey] = AtomicInteger(times)
+    }
+
+    /** 그 결제를 조회하면 응답하기 전에 [hook]을 부른다. 조회하는 동안의 서버 상태를 볼 때 쓴다. */
+    fun onLookUp(paymentKey: String, hook: () -> Unit) {
+        lookUpHooks[paymentKey] = hook
+    }
+
     fun requestsFor(paymentKey: String): List<Recorded> = requests.filter { paymentKey in it.path || it.body["paymentKey"] == paymentKey }
 
     private fun handle(exchange: HttpExchange) {
         val path = exchange.requestURI.path
         val body = exchange.requestBody.readAllBytes().takeIf { it.isNotEmpty() }?.let { json.readValue(it, Map::class.java) as Map<String, Any?> }.orEmpty()
         requests += Recorded(exchange.requestMethod, path, exchange.requestHeaders.getFirst("Authorization"), exchange.requestHeaders.getFirst("Idempotency-Key"), body)
+        val paymentKey = body["paymentKey"] as? String ?: path.removePrefix("/v1/payments/").removeSuffix("/cancel")
+        val cancelling = path.endsWith("/cancel")
+        outages[paymentKey]?.let { cancelOnly ->
+            if (!cancelOnly || cancelling) return respond(exchange, 500, mapOf("code" to "FAILED_INTERNAL_SYSTEM_PROCESSING", "message" to "내부 시스템 처리 작업이 실패했습니다."))
+        }
+        if (cancelling && (busyCancels[paymentKey]?.getAndDecrement() ?: 0) > 0) {
+            return respond(exchange, 409, mapOf("code" to "IDEMPOTENT_REQUEST_PROCESSING", "message" to "이전 요청을 처리중 입니다."))
+        }
         when {
             exchange.requestMethod == "POST" && path == "/v1/payments/confirm" -> confirm(exchange, body)
             exchange.requestMethod == "POST" && path.endsWith("/cancel") -> cancel(exchange, path.removePrefix("/v1/payments/").removeSuffix("/cancel"))
@@ -104,6 +137,7 @@ class FakeTossServer : DisposableBean {
     }
 
     private fun lookUp(exchange: HttpExchange, paymentKey: String) {
+        lookUpHooks[paymentKey]?.invoke()
         val payment = payments[paymentKey]
         when {
             paymentKey.startsWith("blackhole_") -> respond(exchange, 500, mapOf("code" to "FAILED_INTERNAL_SYSTEM_PROCESSING", "message" to "내부 시스템 처리 작업이 실패했습니다."))
@@ -158,5 +192,6 @@ class FakeTossConfiguration {
             registry.add("spring.http.serviceclient.toss.read-timeout") { "500ms" }
             registry.add("toss.client-key") { FakeTossServer.CLIENT_KEY }
             registry.add("toss.secret-key") { FakeTossServer.SECRET_KEY }
+            registry.add("toss.processing-backoff") { "10ms" }
         }
 }

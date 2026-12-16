@@ -42,6 +42,21 @@ class RefundFailedException :
         null,
     )
 
+/**
+ * 500 INTERNAL_ERROR. 결제 대기 주문에 승인 결과를 모르는 결제가 있어 토스에 조회했지만 여전히 모른다. 주문은 취소하지 않는다.
+ * 계약에 이 경우의 코드가 따로 없어 처리하지 못한 오류와 같은 500 `INTERNAL_ERROR`다.
+ */
+class CancelPaymentUnknownException :
+    ErrorResponseException(
+        HttpStatus.INTERNAL_SERVER_ERROR,
+        ProblemDetails.of(
+            HttpStatus.INTERNAL_SERVER_ERROR,
+            ErrorCode.INTERNAL_ERROR,
+            "결제 승인 결과를 확인하지 못해 주문을 취소하지 않았습니다. 잠시 뒤 다시 시도해 주세요.",
+        ),
+        null,
+    )
+
 /** 404 NOT_FOUND. 없거나 다른 사용자의 주문이다. */
 class OrderNotFoundException :
     ErrorResponseException(HttpStatus.NOT_FOUND, ProblemDetails.forStatus(HttpStatus.NOT_FOUND), null)
