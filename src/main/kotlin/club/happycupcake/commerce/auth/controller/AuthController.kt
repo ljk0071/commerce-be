@@ -75,7 +75,7 @@ class AuthController(
         response: HttpServletResponse,
     ): AuthResponse {
         val user = oauthLoginCodes.redeem(body.code, body.binding)?.let(authService::findUser) ?: throw OAuthCodeInvalidException()
-        val principal = UserPrincipal(id = requireNotNull(user.id), email = user.email, passwordChangedAt = user.passwordChangedAt, passwordHash = null)
+        val principal = UserPrincipal(id = user.id, email = user.email, passwordChangedAt = user.passwordChangedAt, passwordHash = null)
         loginSession.start(UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.authorities), request, response)
         return AuthResponse(user.toResponse())
     }

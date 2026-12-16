@@ -8,6 +8,7 @@ import club.happycupcake.commerce.common.error.ProblemDetails
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.Size
+import java.util.UUID
 import org.springframework.data.web.PagedModel
 import org.springframework.http.HttpStatus
 import org.springframework.web.ErrorResponseException
@@ -44,7 +45,7 @@ class ProductController(private val catalogService: CatalogService) {
         )
 
     @GetMapping("/{productId}")
-    fun getProduct(@PathVariable @Min(1) productId: Long): ProductDetailResponse =
+    fun getProduct(@PathVariable productId: UUID): ProductDetailResponse =
         catalogService.getProduct(productId)
             ?: throw ErrorResponseException(HttpStatus.NOT_FOUND, ProblemDetails.forStatus(HttpStatus.NOT_FOUND), null)
 }

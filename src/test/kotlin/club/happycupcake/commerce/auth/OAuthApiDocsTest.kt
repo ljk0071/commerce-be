@@ -5,6 +5,7 @@ import club.happycupcake.commerce.auth.domain.User
 import club.happycupcake.commerce.auth.domain.UserRepository
 import club.happycupcake.commerce.auth.oauth.OAuthLoginCodes
 import club.happycupcake.commerce.docs.ApiDocs.document
+import club.happycupcake.commerce.docs.ApiDocs.idField
 import club.happycupcake.commerce.docs.ApiDocs.problemFields
 import club.happycupcake.commerce.docs.ApiDocs.validationProblemFields
 import club.happycupcake.commerce.docs.ApiDocs.xsrfHeader
@@ -89,7 +90,7 @@ class OAuthApiDocsTest(
     @Test
     fun exchangeOAuthCode() {
         val binding = newBinding()
-        val code = codes.issue(requireNotNull(socialMember().id), binding)
+        val code = codes.issue(socialMember().id, binding)
 
         val result = exchange(code, binding)
 
@@ -161,7 +162,7 @@ class OAuthApiDocsTest(
 
     private fun authResponseFields(): Array<FieldDescriptor> =
         arrayOf(
-            fieldWithPath("user.id").type(JsonFieldType.NUMBER).description("사용자 id"),
+            idField("user.id", "사용자 id"),
             fieldWithPath("user.email").type(JsonFieldType.STRING).description("이메일 (소문자)"),
             fieldWithPath("user.name").type(JsonFieldType.STRING).description("이름"),
         )

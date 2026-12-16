@@ -4,6 +4,7 @@ import club.happycupcake.commerce.payments.domain.Payment
 import club.happycupcake.commerce.payments.domain.PaymentRepository
 import java.time.Clock
 import java.time.Instant
+import java.util.UUID
 import org.springframework.stereotype.Component
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
@@ -20,7 +21,7 @@ class PaymentAttempts(private val paymentRepository: PaymentRepository, private 
      * @return 결제 id. paymentKey가 다른 주문의 것이면 null
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    fun begin(orderId: Long, paymentKey: String, tossOrderId: String, amount: Long): Long? {
+    fun begin(orderId: UUID, paymentKey: String, tossOrderId: String, amount: Long): UUID? {
         val now = Instant.now(clock)
         val existing = paymentRepository.findByPaymentKey(paymentKey)
         if (existing != null) {
@@ -33,7 +34,7 @@ class PaymentAttempts(private val paymentRepository: PaymentRepository, private 
 
     /** 토스가 거절했다. 승인 트랜잭션은 롤백하므로 따로 커밋한다. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    fun reject(paymentId: Long, code: String) {
+    fun reject(paymentId: UUID, code: String) {
         paymentRepository.findById(paymentId).ifPresent { it.reject(code) }
     }
 }

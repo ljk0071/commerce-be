@@ -3,6 +3,7 @@ package club.happycupcake.commerce.auth.oauth
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.UUID
 import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.stereotype.Component
 
@@ -17,16 +18,16 @@ class OAuthLoginCodes(private val redis: StringRedisTemplate, private val proper
 
     private val random = SecureRandom()
 
-    fun issue(userId: Long, binding: String): String {
+    fun issue(userId: UUID, binding: String): String {
         val code = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(CODE_BYTES).also(random::nextBytes))
         redis.opsForValue().set(key(code), "$userId:$binding", properties.codeTtl)
         return code
     }
 
     /** 코드를 쓰고 회원 id를 준다. 없거나, 이미 썼거나, 만료되었거나, `binding`이 다르면 null이다. */
-    fun redeem(code: String, binding: String): Long? {
+    fun redeem(code: String, binding: String): UUID? {
         val stored = redis.opsForValue().getAndDelete(key(code)) ?: return null
-        val userId = stored.substringBefore(':').toLong()
+        val userId = UUID.fromString(stored.substringBefore(':'))
         val issuedFor = stored.substringAfter(':')
         return userId.takeIf { MessageDigest.isEqual(issuedFor.toByteArray(), binding.toByteArray()) }
     }

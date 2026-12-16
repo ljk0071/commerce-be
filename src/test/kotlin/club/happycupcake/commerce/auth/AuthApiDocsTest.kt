@@ -5,6 +5,7 @@ import club.happycupcake.commerce.auth.controller.dto.request.SignupRequest
 import club.happycupcake.commerce.auth.domain.User
 import club.happycupcake.commerce.auth.domain.UserRepository
 import club.happycupcake.commerce.docs.ApiDocs.document
+import club.happycupcake.commerce.docs.ApiDocs.idField
 import club.happycupcake.commerce.docs.ApiDocs.problemFields
 import club.happycupcake.commerce.docs.ApiDocs.validationProblemFields
 import club.happycupcake.commerce.docs.ApiDocs.xsrfHeader
@@ -180,7 +181,7 @@ class AuthApiDocsTest(
 
     private fun userFields(prefix: String): Array<FieldDescriptor> =
         arrayOf(
-            fieldWithPath("${prefix}id").type(JsonFieldType.NUMBER).description("사용자 id"),
+            idField("${prefix}id", "사용자 id"),
             fieldWithPath("${prefix}email").type(JsonFieldType.STRING).description("이메일 (소문자)"),
             fieldWithPath("${prefix}name").type(JsonFieldType.STRING).description("이름"),
         )

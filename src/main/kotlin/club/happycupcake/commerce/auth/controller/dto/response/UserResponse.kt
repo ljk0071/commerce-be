@@ -11,7 +11,7 @@ import jakarta.validation.constraints.Email
 data class UserResponse(
     @param:JsonProperty("id", required = true)
     @get:JsonProperty("id", required = true)
-    val id: Long,
+    val id: java.util.UUID,
     @get:Email
     @param:JsonProperty("email", required = true)
     @get:JsonProperty("email", required = true)

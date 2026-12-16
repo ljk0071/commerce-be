@@ -3,6 +3,8 @@ package club.happycupcake.commerce.orders
 import club.happycupcake.commerce.catalog.CatalogTestData
 import club.happycupcake.commerce.docs.ApiDocs.document
 import club.happycupcake.commerce.docs.ApiDocs.ORDER_STATUS
+import club.happycupcake.commerce.docs.ApiDocs.idField
+import club.happycupcake.commerce.docs.ApiDocs.idParameter
 import club.happycupcake.commerce.docs.ApiDocs.moneyFields
 import club.happycupcake.commerce.docs.ApiDocs.orderFields
 import club.happycupcake.commerce.docs.ApiDocs.pageFields
@@ -70,9 +72,9 @@ class OrderApiDocsTest(
     fun `createOrder - 재고 부족`() {
         val user = users.signUp()
         val product = data.product(data.category(), name = "한정판 코트", stockQuantity = 2)
-        putInCart(user, product.id!!, 2)
+        putInCart(user, product.id, 2)
         val rival = users.signUp()
-        putInCart(rival, product.id!!, 2)
+        putInCart(rival, product.id, 2)
         order(rival)
 
         assertThat(order(user)).hasStatus(HttpStatus.CONFLICT).apply(document("createOrder-out-of-stock", createOrder("Problem", *problemFields())))
@@ -99,7 +101,7 @@ class OrderApiDocsTest(
     fun listOrders() {
         val user = userWithCart()
         order(user)
-        putInCart(user, data.product(data.category(), name = "린넨 셔츠").id!!, 1)
+        putInCart(user, data.product(data.category(), name = "린넨 셔츠").id, 1)
         order(user)
 
         val result = mvc.perform(get("/api/v1/orders").param("page", "0").param("size", "20").signedIn(user))
@@ -119,8 +121,8 @@ class OrderApiDocsTest(
                     .responseFields(
                         *pageFields(),
                         fieldWithPath("content").type(JsonFieldType.ARRAY).description("주문"),
-                        fieldWithPath("content[].id").type(JsonFieldType.NUMBER).description("주문 id"),
-                        fieldWithPath("content[].orderNumber").type(JsonFieldType.STRING).description("주문번호. 만든 날짜와 id. 예 `20261124-000123`"),
+                        idField("content[].id", "주문 id"),
+                        fieldWithPath("content[].orderNumber").type(JsonFieldType.STRING).description("주문번호. 주문한 날짜와 일련번호. 예 `20261124-000123`"),
                         fieldWithPath("content[].status").type(JsonFieldType.STRING).description(ORDER_STATUS),
                         fieldWithPath("content[].createdAt").type(JsonFieldType.STRING).description("주문한 시각"),
                         *moneyFields("content[].total", "결제 금액"),
@@ -135,7 +137,7 @@ class OrderApiDocsTest(
     @Test
     fun getOrder() {
         val user = userWithCart()
-        val id = JsonPath.read<Number>(order(user).response.contentAsString, "$.id")
+        val id = JsonPath.read<String>(order(user).response.contentAsString, "$.id")
 
         assertThat(mvc.perform(get("/api/v1/orders/{orderId}", id).signedIn(user))).hasStatus(HttpStatus.OK)
             .apply(document("getOrder", getOrder("OrderResponse", *orderFields())))
@@ -144,7 +146,7 @@ class OrderApiDocsTest(
     @Test
     fun `getOrder - 없거나 남의 주문`() {
         val other = userWithCart()
-        val id = JsonPath.read<Number>(order(other).response.contentAsString, "$.id")
+        val id = JsonPath.read<String>(order(other).response.contentAsString, "$.id")
 
         assertThat(mvc.perform(get("/api/v1/orders/{orderId}", id).signedIn(users.signUp()))).hasStatus(HttpStatus.NOT_FOUND)
             .apply(document("getOrder-not-found", getOrder("Problem", *problemFields())))
@@ -153,12 +155,12 @@ class OrderApiDocsTest(
     private fun userWithCart(): SignedIn {
         val user = users.signUp()
         val category = data.category()
-        putInCart(user, data.product(category, name = "울 코트", price = 189_000).id!!, 1)
-        putInCart(user, data.product(category, name = "니트 머플러", price = 29_000).id!!, 2)
+        putInCart(user, data.product(category, name = "울 코트", price = 189_000).id, 1)
+        putInCart(user, data.product(category, name = "니트 머플러", price = 29_000).id, 2)
         return user
     }
 
-    private fun putInCart(user: SignedIn, productId: Long, quantity: Int) {
+    private fun putInCart(user: SignedIn, productId: UUID, quantity: Int) {
         val result = mvc.perform(
             put("/api/v1/cart/items/{productId}", productId).signedIn(user).contentType(MediaType.APPLICATION_JSON).content("""{"quantity":$quantity}"""),
         )
@@ -205,7 +207,7 @@ class OrderApiDocsTest(
             .tag(TAG)
             .summary("주문 상세")
             .description("없거나 다른 사용자의 주문이면 404다.")
-            .pathParameters(parameterWithName("orderId").type(SimpleType.INTEGER).description("주문 id"))
+            .pathParameters(idParameter("orderId", "주문 id"))
             .responseSchema(schema(responseSchema))
             .responseFields(*responseFields)
             .build()

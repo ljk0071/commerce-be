@@ -5,12 +5,13 @@ import jakarta.persistence.AttributeOverride
 import jakarta.persistence.Column
 import jakarta.persistence.Embeddable
 import jakarta.persistence.Embedded
+import java.util.UUID
 
 /** 주문 항목. 주문할 때의 상품명, 사진, 가격을 복사해 둔다. */
 @Embeddable
 class OrderLine(
     @Column(name = "product_id", nullable = false)
-    val productId: Long,
+    val productId: UUID,
     @Column(name = "name", nullable = false, length = 100)
     val name: String,
     @Embedded

@@ -3,6 +3,7 @@ package club.happycupcake.commerce.payments
 import club.happycupcake.commerce.TestcontainersConfiguration
 import club.happycupcake.commerce.catalog.CatalogTestData
 import club.happycupcake.commerce.catalog.domain.Product
+import club.happycupcake.commerce.common.UuidV7
 import club.happycupcake.commerce.orders.service.OrderService
 import club.happycupcake.commerce.payments.toss.TossPayments
 import club.happycupcake.commerce.support.FakeTossConfiguration
@@ -39,7 +40,7 @@ class OrderRefundApiTest(
     @Autowired private val jdbc: JdbcTemplate,
 ) {
 
-    private data class Paid(val user: SignedIn, val orderId: Long, val paymentKey: String, val product: Product)
+    private data class Paid(val user: SignedIn, val orderId: UUID, val paymentKey: String, val product: Product)
 
     @Test
     fun `결제한 주문을 취소하면 토스로 전액 환불하고 CANCELLED가 되고 재고가 돌아온다`() {
@@ -205,18 +206,18 @@ class OrderRefundApiTest(
     }
 
     /** 먼저 승인되었다가 환불된 결제. 주문의 결제보다 먼저 들어간 행이다. */
-    private fun refundedPayment(orderId: Long, paymentKey: String, tossOrderId: String, total: Long) {
+    private fun refundedPayment(orderId: UUID, paymentKey: String, tossOrderId: String, total: Long) {
         jdbc.update(
             """
-            insert into payments (order_id, payment_key, toss_order_id, amount, status, method, approved_at, attempted_at, version, created_at, updated_at)
-            values (?, ?, ?, ?, 'CANCELLED', '간편결제', now() - interval '10 minutes', now(), 0, now(), now())
+            insert into payments (id, order_id, payment_key, toss_order_id, amount, status, method, approved_at, attempted_at, version, created_at, updated_at)
+            values (?, ?, ?, ?, ?, 'CANCELLED', '간편결제', now() - interval '10 minutes', now(), 0, now(), now())
             """.trimIndent(),
-            orderId, paymentKey, tossOrderId, total,
+            UuidV7.generate(), orderId, paymentKey, tossOrderId, total,
         )
     }
 
     /** 재고 10개인 상품 하나를 주문하고 [prefix]로 시작하는 paymentKey로 결제한다. [beforePaying]은 결제하기 전에 부른다. */
-    private fun pay(prefix: String, beforePaying: (Long, String, Long) -> Unit = { _, _, _ -> }): Paid {
+    private fun pay(prefix: String, beforePaying: (UUID, String, Long) -> Unit = { _, _, _ -> }): Paid {
         val user = users.signUp()
         val product = data.product(data.category(), stockQuantity = 10)
         val (orderId, tossOrderId, total) = order(user, product)
@@ -227,19 +228,19 @@ class OrderRefundApiTest(
     }
 
     /** [product] 하나를 주문한다. 주문 id, tossOrderId, 결제 금액. */
-    private fun order(user: SignedIn, product: Product): Triple<Long, String, Long> {
+    private fun order(user: SignedIn, product: Product): Triple<UUID, String, Long> {
         assertThat(
             mvc.put().uri("/api/v1/cart/items/{id}", product.id).signedIn(user).contentType(MediaType.APPLICATION_JSON).content("""{"quantity":1}""").exchange(),
         ).hasStatus(HttpStatus.OK)
         val order = mvc.post().uri("/api/v1/orders").signedIn(user).header("Idempotency-Key", UUID.randomUUID().toString())
             .contentType(MediaType.APPLICATION_JSON).content(ADDRESS_BODY).exchange()
-        val orderId = JsonPath.read<Number>(order.response.contentAsString, "$.id").toLong()
+        val orderId = UUID.fromString(JsonPath.read<String>(order.response.contentAsString, "$.id"))
         val total = JsonPath.read<Number>(order.response.contentAsString, "$.total.amount").toLong()
         val tossOrderId = jdbc.queryForObject("select toss_order_id from orders where id = ?", String::class.java, orderId)!!
         return Triple(orderId, tossOrderId, total)
     }
 
-    private fun confirm(user: SignedIn, orderId: Long, paymentKey: String, tossOrderId: String, total: Long): MvcTestResult =
+    private fun confirm(user: SignedIn, orderId: UUID, paymentKey: String, tossOrderId: String, total: Long): MvcTestResult =
         mvc.post().uri("/api/v1/orders/{id}/payment/confirm", orderId).signedIn(user).header("Idempotency-Key", UUID.randomUUID().toString())
             .contentType(MediaType.APPLICATION_JSON).content("""{"paymentKey":"$paymentKey","tossOrderId":"$tossOrderId","amount":$total}""").exchange()
 

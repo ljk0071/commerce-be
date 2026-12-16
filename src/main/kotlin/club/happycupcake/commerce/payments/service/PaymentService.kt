@@ -48,7 +48,7 @@ class PaymentService(
 
     /** 결제위젯에 넘길 값. 상태를 바꾸지 않는다. 결제 대기가 아니거나 기한이 지났으면 409 `ORDER_NOT_PAYABLE`이다. */
     @Transactional(readOnly = true)
-    fun startCheckout(userId: Long, orderId: Long): PaymentCheckoutResponse {
+    fun startCheckout(userId: UUID, orderId: UUID): PaymentCheckoutResponse {
         val order = orderRepository.findByIdAndUserId(orderId, userId) ?: throw OrderNotFoundException()
         requirePayable(order, Instant.now(clock))
         val user = userRepository.findById(userId).orElseThrow { OrderNotFoundException() }
@@ -68,7 +68,7 @@ class PaymentService(
      * 키 차지 → 주문 잠금 → 같은 paymentKey로 이미 결제했으면 200 → 결제할 수 없으면 409 → 금액이 다르면 422
      * → 승인 시도를 따로 커밋 → 토스 승인 → PAID. 409, 422, 500으로 끝나면 롤백해 키 행이 남지 않는다.
      */
-    fun confirm(userId: Long, orderId: Long, idempotencyKey: UUID, request: ConfirmPaymentRequest): OrderResponse {
+    fun confirm(userId: UUID, orderId: UUID, idempotencyKey: UUID, request: ConfirmPaymentRequest): OrderResponse {
         val requestHash = idempotencyRecords.hash(orderId, request)
         idempotencyRecords.claim(userId, idempotencyKey, IdempotentOperation.CONFIRM_PAYMENT, requestHash)?.let { previous ->
             if (previous.operation != IdempotentOperation.CONFIRM_PAYMENT || previous.requestHash != requestHash) {
@@ -85,7 +85,7 @@ class PaymentService(
         if (request.tossOrderId != order.tossOrderId || request.amount != order.total) throw PaymentAmountMismatchException()
 
         val paymentId =
-            attempts.begin(requireNotNull(order.id), request.paymentKey, order.tossOrderId, order.total)
+            attempts.begin(order.id, request.paymentKey, order.tossOrderId, order.total)
                 ?: throw PaymentAmountMismatchException()
         when (val outcome = toss.confirm(request.paymentKey, order.tossOrderId, order.total)) {
             is TossPayments.Outcome.Paid -> {
@@ -116,13 +116,13 @@ class PaymentService(
         }
     }
 
-    private fun complete(userId: Long, idempotencyKey: UUID, order: Order): OrderResponse {
-        idempotencyRecords.complete(userId, idempotencyKey, requireNotNull(order.id))
+    private fun complete(userId: UUID, idempotencyKey: UUID, order: Order): OrderResponse {
+        idempotencyRecords.complete(userId, idempotencyKey, order.id)
         return responses.toResponse(order)
     }
 
     private fun paidWith(order: Order): String? =
-        paymentRepository.findOrderPayment(requireNotNull(order.id))?.takeIf { it.status == PaymentStatus.DONE }?.paymentKey
+        paymentRepository.findOrderPayment(order.id)?.takeIf { it.status == PaymentStatus.DONE }?.paymentKey
 
     private fun requirePayable(order: Order, now: Instant) {
         if (!order.isPayable(now)) throw OrderNotPayableException(order.status, expired = order.status == OrderStatus.PENDING_PAYMENT)

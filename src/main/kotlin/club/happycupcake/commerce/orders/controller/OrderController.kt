@@ -54,14 +54,14 @@ class OrderController(private val orderService: OrderService, private val expiry
     }
 
     @GetMapping("/{orderId}")
-    fun getOrder(@AuthenticationPrincipal principal: UserPrincipal, @PathVariable @Min(1) orderId: Long): OrderResponse {
+    fun getOrder(@AuthenticationPrincipal principal: UserPrincipal, @PathVariable orderId: UUID): OrderResponse {
         expiry.expireOverdue(principal.id, orderId)
         return orderService.getOrder(principal.id, orderId)
     }
 
     /** 이미 취소한 주문도 200과 현재 주문이다. */
     @PostMapping("/{orderId}/cancel")
-    fun cancelOrder(@AuthenticationPrincipal principal: UserPrincipal, @PathVariable @Min(1) orderId: Long): OrderResponse {
+    fun cancelOrder(@AuthenticationPrincipal principal: UserPrincipal, @PathVariable orderId: UUID): OrderResponse {
         expiry.expireOverdue(principal.id, orderId)
         return orderService.cancelOrder(principal.id, orderId)
     }

@@ -1,6 +1,7 @@
 package club.happycupcake.commerce.common.error
 
 import club.happycupcake.commerce.TestcontainersConfiguration
+import club.happycupcake.commerce.common.UuidV7
 import jakarta.servlet.http.Cookie
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
@@ -51,7 +52,7 @@ class ApiErrorResponseTest(@Autowired private val mvc: MockMvcTester) {
 
     @Test
     fun `핸들러가 없는 공개 경로는 HTML이 아닌 404 Problem을 준다`() {
-        val result = mvc.get().uri("/api/v1/products/{id}", Long.MAX_VALUE).accept(MediaType.TEXT_HTML).exchange()
+        val result = mvc.get().uri("/api/v1/products/{id}", UuidV7.generate()).accept(MediaType.TEXT_HTML).exchange()
 
         assertThat(result).hasStatus(HttpStatus.NOT_FOUND)
         assertThat(result).hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
