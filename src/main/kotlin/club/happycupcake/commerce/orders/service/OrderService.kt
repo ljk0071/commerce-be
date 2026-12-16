@@ -14,6 +14,9 @@ import club.happycupcake.commerce.orders.domain.OrderAddress
 import club.happycupcake.commerce.orders.domain.OrderLine
 import club.happycupcake.commerce.orders.domain.OrderRepository
 import club.happycupcake.commerce.orders.domain.OrderStatus
+import club.happycupcake.commerce.payments.domain.PaymentRepository
+import club.happycupcake.commerce.payments.domain.PaymentStatus
+import club.happycupcake.commerce.payments.toss.TossPayments
 import java.security.SecureRandom
 import java.time.Clock
 import java.time.Instant
@@ -38,6 +41,8 @@ class OrderService(
     private val responses: OrderResponses,
     private val shipping: ShippingProperties,
     private val properties: OrderProperties,
+    private val paymentRepository: PaymentRepository,
+    private val toss: TossPayments,
     private val clock: Clock,
 ) {
 
@@ -112,10 +117,22 @@ class OrderService(
         val order = orderRepository.findForUpdateByIdAndUserId(orderId, userId) ?: throw OrderNotFoundException()
         if (order.status == OrderStatus.CANCELLED) return responses.toResponse(order)
         if (!order.status.allows(OrderAction.CANCEL)) throw OrderNotCancellableException(order.status)
-        // 결제한 주문은 먼저 토스로 환불해야 한다. 환불은 다음 단계(refund)에서 붙인다. 그때까지 PAID 주문은 생기지 않는다.
-        check(order.status != OrderStatus.PAID) { "refunds are not implemented yet" }
+        if (order.status == OrderStatus.PAID) refund(order)
         cancelAndRelease(order, Instant.now(clock))
         return responses.toResponse(order)
+    }
+
+    /**
+     * 결제한 주문은 잠근 상태에서 먼저 토스로 전액 환불한다(BACKEND_GUIDE "결제한 주문 취소와 환불"). 이미 취소된 결제도 성공으로 본다.
+     * 환불이 실패하면 500이고 주문은 PAID 그대로다. 환불 없이 취소만 되는 상태를 만들지 않는다.
+     */
+    private fun refund(order: Order) {
+        val payment = paymentRepository.findFirstByOrderIdAndApprovedAtIsNotNull(requireNotNull(order.id))
+            ?: error("paid order ${order.id} has no approved payment")
+        if (payment.status == PaymentStatus.DONE) {
+            if (!toss.cancel(payment.paymentKey, REFUND_REASON)) throw RefundFailedException()
+            payment.refund()
+        }
     }
 
     /** 잠근 주문을 취소하고 예약한 재고를 돌려준다. 여러 상품은 예약할 때처럼 id 오름차순이다. 취소와 만료가 함께 쓴다. */
@@ -136,6 +153,7 @@ class OrderService(
     }
 
     private companion object {
+        const val REFUND_REASON = "구매자 요청 취소"
         val RANDOM = SecureRandom()
         val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd")
     }
