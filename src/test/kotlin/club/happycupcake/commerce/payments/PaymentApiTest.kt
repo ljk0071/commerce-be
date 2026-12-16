@@ -65,13 +65,13 @@ class PaymentApiTest(
     }
 
     @Test
-    fun `취소했거나 기한이 지난 주문은 결제창을 열 수 없다`() {
+    fun `취소했거나 기한이 지난 주문은 결제창을 열 수 없다(기한이 지난 주문은 먼저 취소된다)`() {
         val cancelled = place()
         assertThat(mvc.post().uri("/api/v1/orders/{id}/cancel", cancelled.orderId).signedIn(cancelled.user).exchange()).hasStatus(HttpStatus.OK)
         val expired = place()
         jdbc.update("update orders set payment_due_at = now() - interval '1 second' where id = ?", expired.orderId)
 
-        for ((placed, detail) in listOf(cancelled to "취소된 주문은 결제할 수 없습니다.", expired to "결제 기한이 지난 주문은 결제할 수 없습니다.")) {
+        for ((placed, detail) in listOf(cancelled to "취소된 주문은 결제할 수 없습니다.", expired to "취소된 주문은 결제할 수 없습니다.")) {
             val result = checkout(placed)
             assertThat(result).hasStatus(HttpStatus.CONFLICT)
             assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("ORDER_NOT_PAYABLE")
