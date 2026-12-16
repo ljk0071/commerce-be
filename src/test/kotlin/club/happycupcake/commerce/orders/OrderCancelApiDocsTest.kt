@@ -27,7 +27,7 @@ import org.springframework.restdocs.mockmvc.RestDocumentationRequestBuilders.put
 import org.springframework.restdocs.payload.FieldDescriptor
 import org.springframework.test.web.servlet.assertj.MockMvcTester
 
-/** 주문 취소 API 문서. 동작은 [OrderCancelApiTest]가 확인한다. */
+/** 주문 취소 API 문서. 동작은 [OrderCancelApiTest]가 확인한다. 환불 실패 예시는 [club.happycupcake.commerce.payments.PaymentApiDocsTest]에 있다. */
 @ApiDocsTest
 @Import(CatalogTestData::class, TestUsers::class)
 class OrderCancelApiDocsTest(
@@ -68,18 +68,22 @@ class OrderCancelApiDocsTest(
         return JsonPath.read<Number>(result.response.contentAsString, "$.id").toLong()
     }
 
-    private fun cancelOrder(responseSchema: String, vararg responseFields: FieldDescriptor): ResourceSnippetParameters =
-        ResourceSnippetParameters.builder()
-            .tag("주문")
-            .summary("주문 취소")
-            .description(
-                "`PENDING_PAYMENT`나 `PAID` 주문을 `CANCELLED`로 바꾸고 예약한 재고를 돌려준다. `PAID`였다면 먼저 토스로 환불한다. " +
-                    "이미 취소한 주문은 200과 현재 주문이다. `SHIPPED`, `DELIVERED`는 409 `ORDER_NOT_CANCELLABLE`이다. " +
-                    "주문 행을 잠그고 처리하므로 같은 주문의 결제, 취소, 만료가 동시에 와도 하나씩 처리된다.",
-            )
-            .requestHeaders(xsrfHeader())
-            .pathParameters(parameterWithName("orderId").type(SimpleType.INTEGER).description("주문 id"))
-            .responseSchema(schema(responseSchema))
-            .responseFields(*responseFields)
-            .build()
+    companion object {
+        /** 취소 문서. 환불 실패 예시를 적는 결제 문서 테스트도 같은 설명을 쓴다. */
+        fun cancelOrder(responseSchema: String, vararg responseFields: FieldDescriptor): ResourceSnippetParameters =
+            ResourceSnippetParameters.builder()
+                .tag("주문")
+                .summary("주문 취소")
+                .description(
+                    "`PENDING_PAYMENT`나 `PAID` 주문을 `CANCELLED`로 바꾸고 예약한 재고를 돌려준다. `PAID`였다면 먼저 토스로 환불한다. " +
+                        "이미 취소한 주문은 200과 현재 주문이다. `SHIPPED`, `DELIVERED`는 409 `ORDER_NOT_CANCELLABLE`이다. " +
+                        "주문 행을 잠그고 처리하므로 같은 주문의 결제, 취소, 만료가 동시에 와도 하나씩 처리된다. " +
+                        "환불이 실패하면 500 `INTERNAL_ERROR`이고 주문은 `PAID` 그대로다.",
+                )
+                .requestHeaders(xsrfHeader())
+                .pathParameters(parameterWithName("orderId").type(SimpleType.INTEGER).description("주문 id"))
+                .responseSchema(schema(responseSchema))
+                .responseFields(*responseFields)
+                .build()
+    }
 }
