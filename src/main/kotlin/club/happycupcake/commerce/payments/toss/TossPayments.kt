@@ -14,7 +14,7 @@ import org.springframework.web.client.ResourceAccessException
  * 결과를 모르면 같은 토스 Idempotency-Key로 다시 보내고, 그래도 모르면 paymentKey로 조회한다.
  */
 @Component
-class TossPayments(private val api: TossPaymentsApi) {
+class TossPayments(private val api: TossPaymentsApi, private val properties: TossProperties) {
 
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -37,8 +37,8 @@ class TossPayments(private val api: TossPaymentsApi) {
             } catch (e: HttpClientErrorException) {
                 val error = error(e)
                 // 같은 키의 첫 요청이 아직 처리 중이다. 잠시 뒤 같은 키로 다시 보낸다.
-                if (e.statusCode == HttpStatus.CONFLICT && error.code == "IDEMPOTENT_REQUEST_PROCESSING") {
-                    Thread.sleep(PROCESSING_BACKOFF_MILLIS)
+                if (isProcessing(e, error)) {
+                    Thread.sleep(properties.processingBackoff)
                 } else {
                     return Outcome.Rejected(error.code, error.message)
                 }
@@ -81,33 +81,44 @@ class TossPayments(private val api: TossPaymentsApi) {
 
     /**
      * 결제를 전액 취소한다. 이미 취소된 결제(`ALREADY_CANCELED_PAYMENT`)도 성공으로 본다. 결과를 모르면 같은 키로 한 번 더 보낸다.
+     * 같은 키의 첫 요청이 아직 처리 중이면(409 `IDEMPOTENT_REQUEST_PROCESSING`) 잠시 뒤 같은 키로 `toss.processing-retries`번까지 다시 보낸다.
      * @return 취소되었으면 true
      */
     fun cancel(paymentKey: String, reason: String): Boolean {
         val key = idempotencyKey("cancel", paymentKey)
-        repeat(CONFIRM_ATTEMPTS) { attempt ->
+        var failures = 0
+        var processing = 0
+        while (true) {
             try {
                 api.cancel(paymentKey, key, TossCancelRequest(reason))
                 return true
             } catch (e: HttpClientErrorException) {
                 val error = error(e)
                 if (error.code == "ALREADY_CANCELED_PAYMENT") return true
+                if (isProcessing(e, error) && processing < properties.processingRetries) {
+                    processing++
+                    log.info("토스 결제 취소가 아직 처리 중이다. 같은 키로 다시 보낸다: {}번째", processing)
+                    Thread.sleep(properties.processingBackoff)
+                    continue
+                }
                 log.warn("토스 결제 취소 거절: {} {}", error.code, error.message)
                 return false
             } catch (e: HttpServerErrorException) {
-                log.warn("토스 결제 취소 {}번째 시도 실패: {}", attempt + 1, e.statusCode)
+                log.warn("토스 결제 취소 {}번째 시도 실패: {}", ++failures, e.statusCode)
             } catch (e: ResourceAccessException) {
-                log.warn("토스 결제 취소 {}번째 시도 응답 없음: {}", attempt + 1, e.message)
+                log.warn("토스 결제 취소 {}번째 시도 응답 없음: {}", ++failures, e.message)
             }
+            if (failures >= CONFIRM_ATTEMPTS) return false
         }
-        return false
     }
+
+    private fun isProcessing(e: HttpClientErrorException, error: TossError): Boolean =
+        e.statusCode == HttpStatus.CONFLICT && error.code == "IDEMPOTENT_REQUEST_PROCESSING"
 
     private fun error(e: HttpClientErrorException): TossError = runCatching { e.getResponseBodyAs(TossError::class.java) }.getOrNull() ?: TossError()
 
     companion object {
         private const val CONFIRM_ATTEMPTS = 2
-        private const val PROCESSING_BACKOFF_MILLIS = 1_000L
         private val NOT_APPROVED = setOf("ABORTED", "EXPIRED", "CANCELED", "PARTIAL_CANCELED")
 
         /** 토스용 Idempotency-Key. 같은 결제의 같은 동작은 항상 같은 키라서 토스가 두 번 처리하지 않는다. 300자 이하. */

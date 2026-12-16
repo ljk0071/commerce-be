@@ -16,6 +16,8 @@ import club.happycupcake.commerce.orders.domain.OrderRepository
 import club.happycupcake.commerce.orders.domain.OrderStatus
 import club.happycupcake.commerce.payments.domain.PaymentRepository
 import club.happycupcake.commerce.payments.domain.PaymentStatus
+import club.happycupcake.commerce.payments.domain.findOrderPayment
+import club.happycupcake.commerce.payments.service.UnknownApprovals
 import club.happycupcake.commerce.payments.toss.TossPayments
 import java.security.SecureRandom
 import java.time.Clock
@@ -30,8 +32,8 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
 /**
- * 주문 만들기, 조회, 취소. 조회와 취소는 기한이 지난 결제 대기 주문을 먼저 만료한다([OrderExpiry]). 그래서 응답의 결제 대기 주문은 늘 기한 안이다.
- * 순서와 규칙은 BACKEND_GUIDE "주문 생성과 Idempotency-Key", "재고 예약"을 따른다. */
+ * 주문 만들기, 조회, 취소. 순서와 규칙은 BACKEND_GUIDE "주문 생성과 Idempotency-Key", "재고 예약"을 따른다.
+ * 조회와 취소 전에 기한이 지난 결제 대기 주문을 만료하는 일([OrderExpiry.expireOverdue])은 컨트롤러가 이 트랜잭션이 열리기 전에 한다. */
 @Service
 @Transactional
 class OrderService(
@@ -45,7 +47,7 @@ class OrderService(
     private val properties: OrderProperties,
     private val paymentRepository: PaymentRepository,
     private val canceller: OrderCanceller,
-    private val expiry: OrderExpiry,
+    private val approvals: UnknownApprovals,
     private val toss: TossPayments,
     private val clock: Clock,
 ) {
@@ -105,30 +107,44 @@ class OrderService(
 
     /** 최신 주문 먼저(createdAt 내림차순, 같으면 id 내림차순). */
     @Transactional(readOnly = true)
-    fun listOrders(userId: Long, page: Int, size: Int): Page<OrderSummaryResponse> {
-        expiry.expireOverdue(userId)
-        return orderRepository.findAllByUserId(userId, PageRequest.of(page, size, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))))
+    fun listOrders(userId: Long, page: Int, size: Int): Page<OrderSummaryResponse> =
+        orderRepository.findAllByUserId(userId, PageRequest.of(page, size, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))))
             .map(responses::toSummary)
-    }
 
     @Transactional(readOnly = true)
-    fun getOrder(userId: Long, orderId: Long): OrderResponse {
-        expiry.expireOverdue(userId, orderId)
-        return responses.toResponse(orderRepository.findByIdAndUserId(orderId, userId) ?: throw OrderNotFoundException())
-    }
+    fun getOrder(userId: Long, orderId: Long): OrderResponse =
+        responses.toResponse(orderRepository.findByIdAndUserId(orderId, userId) ?: throw OrderNotFoundException())
 
     /**
      * 주문을 취소한다(BACKEND_GUIDE "주문 상태"). 주문 행을 잠그고 처리하므로 같은 주문의 결제, 취소, 만료가 동시에 와도 하나씩 처리된다.
      * 이미 취소한 주문은 그대로 200이고, 배송이 시작된 주문은 409 `ORDER_NOT_CANCELLABLE`이다.
+     * 환불이나 승인 조회가 실패해 500으로 끝나도 그때까지 토스에서 확인한 결제 상태(승인, 거절)는 커밋한다.
      */
+    @Transactional(noRollbackFor = [RefundFailedException::class, CancelPaymentUnknownException::class])
     fun cancelOrder(userId: Long, orderId: Long): OrderResponse {
-        expiry.expireOverdue(userId, orderId)
         val order = orderRepository.findForUpdateByIdAndUserId(orderId, userId) ?: throw OrderNotFoundException()
         if (order.status == OrderStatus.CANCELLED) return responses.toResponse(order)
         if (!order.status.allows(OrderAction.CANCEL)) throw OrderNotCancellableException(order.status)
+        if (order.status == OrderStatus.PENDING_PAYMENT) settleUnknownApprovals(order)
         if (order.status == OrderStatus.PAID) refund(order)
         canceller.cancelAndRelease(order, Instant.now(clock))
         return responses.toResponse(order)
+    }
+
+    /**
+     * 결제 대기 주문에 결과를 모르는 승인 시도(CONFIRMING)가 있으면 취소하기 전에 토스에 조회한다. 승인됐으면 주문이 PAID가 되어 환불 경로로 가고,
+     * 승인되지 않았으면 그대로 취소한다. 모르면 취소하지 않고 500이다. 확인 없이 취소하면 돈은 나갔는데 주문은 취소된 상태가 생긴다.
+     */
+    private fun settleUnknownApprovals(order: Order) {
+        val now = Instant.now(clock)
+        for (payment in paymentRepository.findAllByOrderIdAndStatus(requireNotNull(order.id), PaymentStatus.CONFIRMING)) {
+            when (approvals.settle(order, payment, now)) {
+                // 남은 승인 시도가 뒤늦게 승인되면 정리 작업이 주문에 쓰이지 않은 결제로 환불한다.
+                UnknownApprovals.Settled.PAID -> return
+                UnknownApprovals.Settled.REJECTED -> Unit
+                UnknownApprovals.Settled.UNKNOWN -> throw CancelPaymentUnknownException()
+            }
+        }
     }
 
     /**
@@ -136,7 +152,7 @@ class OrderService(
      * 환불이 실패하면 500이고 주문은 PAID 그대로다. 환불 없이 취소만 되는 상태를 만들지 않는다.
      */
     private fun refund(order: Order) {
-        val payment = paymentRepository.findFirstByOrderIdAndApprovedAtIsNotNull(requireNotNull(order.id))
+        val payment = paymentRepository.findOrderPayment(requireNotNull(order.id))
             ?: error("paid order ${order.id} has no approved payment")
         if (payment.status == PaymentStatus.DONE) {
             if (!toss.cancel(payment.paymentKey, REFUND_REASON)) throw RefundFailedException()

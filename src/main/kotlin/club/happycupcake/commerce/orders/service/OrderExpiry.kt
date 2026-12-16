@@ -1,11 +1,13 @@
 package club.happycupcake.commerce.orders.service
 
-import club.happycupcake.commerce.orders.domain.Order
+import club.happycupcake.commerce.common.jpa.Keyset
 import club.happycupcake.commerce.orders.domain.OrderRepository
 import club.happycupcake.commerce.orders.domain.OrderStatus
 import club.happycupcake.commerce.payments.domain.Payment
 import club.happycupcake.commerce.payments.domain.PaymentRepository
 import club.happycupcake.commerce.payments.domain.PaymentStatus
+import club.happycupcake.commerce.payments.service.UnknownApprovals
+import club.happycupcake.commerce.payments.service.UnknownApprovals.Settled
 import club.happycupcake.commerce.payments.toss.TossPayments
 import java.time.Clock
 import java.time.Instant
@@ -19,13 +21,15 @@ import org.springframework.transaction.support.TransactionTemplate
 
 /**
  * 결제 기한 만료와 결과를 모르는 승인 정리(BACKEND_GUIDE "결제 기한 만료", "타임아웃과 응답을 못 받은 승인").
- * 주문마다 트랜잭션 하나(`REQUIRES_NEW`)에서 주문 행을 잠그고 상태를 다시 확인한다. 부르는 쪽 요청이 실패해도 만료는 남는다.
+ * 주문마다 트랜잭션 하나(`REQUIRES_NEW`)에서 주문 행을 먼저 잠그고, 그 뒤에 주문과 결제의 상태를 읽어 다시 확인한다.
+ * 요청 트랜잭션 안에서 부르지 않는다. 그러면 토스를 조회하는 동안 커넥션을 둘 쥔다.
  */
 @Component
 class OrderExpiry(
     private val orderRepository: OrderRepository,
     private val paymentRepository: PaymentRepository,
     private val canceller: OrderCanceller,
+    private val approvals: UnknownApprovals,
     private val toss: TossPayments,
     private val properties: OrderProperties,
     private val clock: Clock,
@@ -37,17 +41,52 @@ class OrderExpiry(
     private val eachInOwnTransaction =
         TransactionTemplate(transactionManager).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }
 
-    /** 60초마다 기한이 지난 결제 대기 주문을 만료하고, 오래 남은 승인 시도를 정리한다. */
+    private val batch = PageRequest.of(0, properties.expiryBatchSize)
+
+    // 단계마다 다음 회차가 이어서 볼 위치. 결과를 모르는 주문이나 승인 시도는 다음 회차에도 그대로 남는다. 늘 처음부터 보면 그것들이 배치를
+    // 채워 뒤의 것을 영영 처리하지 못한다. 배치가 다 차지 않으면 끝까지 본 것이므로 다음 회차는 처음부터 본다.
+    private var overdueFrom = Keyset.START
+    private var confirmingFrom = Keyset.START
+    private var refundFrom = 0L
+
+    /**
+     * 60초마다 기한이 지난 결제 대기 주문을 만료하고, 오래 남은 승인 시도를 정리하고, 환불하지 못한 결제를 다시 환불한다.
+     * 한 건이 실패해도 기록하고 다음 건과 다음 단계로 넘어간다. 실패한 건은 다음에 다시 돌아온다.
+     */
+    @Synchronized
     @Scheduled(fixedDelayString = "\${commerce.orders.expiry-delay:60s}")
     fun run() {
         val now = Instant.now(clock)
-        orderRepository.findOverdueIds(now, BATCH).forEach(::expire)
-        paymentRepository.findStaleConfirmingIds(now.minus(properties.confirmingGrace), BATCH).forEach(::settle)
+        overdueFrom = sweep("결제 기한 만료", overdueFrom, { orderRepository.findOverdue(now, it.at, it.id, batch) }, ::expire)
+        val staleBefore = now.minus(properties.confirmingGrace)
+        confirmingFrom = sweep("승인 정리", confirmingFrom, { paymentRepository.findStaleConfirming(staleBefore, it.at, it.id, batch) }, ::settle)
+        refundFrom = sweep("환불 재시도", Keyset(Instant.EPOCH, refundFrom), { from ->
+            paymentRepository.findRefundRequiredIds(from.id, batch).map { Keyset(Instant.EPOCH, it) }
+        }, ::refundUnused).id
+    }
+
+    /** [from] 다음의 한 배치를 건마다 따로 처리하고, 다음 회차가 이어서 볼 위치를 돌려준다. */
+    private fun sweep(step: String, from: Keyset, find: (Keyset) -> List<Keyset>, handle: (Long) -> Unit): Keyset {
+        val rows =
+            try {
+                find(from)
+            } catch (e: Exception) {
+                log.error("{}: 대상을 찾지 못했다", step, e)
+                return from
+            }
+        for (row in rows) {
+            try {
+                handle(row.id)
+            } catch (e: Exception) {
+                log.error("{}: id={} 처리 실패. 다음 회차에 다시 본다", step, row.id, e)
+            }
+        }
+        return if (rows.size < batch.pageSize) Keyset.START else rows.last()
     }
 
     /**
-     * 조회, 결제, 취소 요청이 응답하기 전에 부른다. 사용자의 기한 지난 결제 대기 주문(또는 그 가운데 [orderId])을 만료한다.
-     * 응답의 결제 대기 주문은 늘 기한 안이고, `allowedActions`의 `PAY`가 실제로 성공한다.
+     * 조회, 결제, 취소 요청을 처리하기 전에 컨트롤러가 부른다. 사용자의 기한 지난 결제 대기 주문(또는 그 가운데 [orderId])을 만료한다.
+     * 요청 트랜잭션이 열리기 전이어야 한다. 응답의 결제 대기 주문은 늘 기한 안이고, `allowedActions`의 `PAY`가 실제로 성공한다.
      */
     fun expireOverdue(userId: Long, orderId: Long? = null) {
         orderRepository.findOverdueIdsByUserId(userId, Instant.now(clock))
@@ -65,7 +104,7 @@ class OrderExpiry(
             val now = Instant.now(clock)
             if (order.status != OrderStatus.PENDING_PAYMENT || order.paymentDueAt.isAfter(now)) return@executeWithoutResult
             for (payment in paymentRepository.findAllByOrderIdAndStatus(orderId, PaymentStatus.CONFIRMING)) {
-                when (settle(order, payment, now)) {
+                when (approvals.settle(order, payment, now)) {
                     Settled.PAID, Settled.UNKNOWN -> return@executeWithoutResult
                     Settled.REJECTED -> Unit
                 }
@@ -75,45 +114,51 @@ class OrderExpiry(
         }
     }
 
-    /** 결과를 모른 채 남은 승인 시도 하나를 토스에 조회해 마무리한다. */
+    /**
+     * 결과를 모른 채 오래 남은 승인 시도 하나를 토스에 조회해 마무리한다. 주문이 이미 취소되었거나 다른 결제로 끝났는데 승인됐으면 환불한다.
+     *
+     * 주문을 잠그기 전에는 결제 엔티티를 읽지 않는다. 먼저 읽어 두면 잠금을 기다리는 사이 승인 요청이 그 결제를 DONE으로 커밋해도, 잠근 뒤
+     * 영속성 컨텍스트의 낡은 엔티티(CONFIRMING)가 돌아와 실제로 결제된 주문의 돈을 환불한다.
+     */
     fun settle(paymentId: Long) {
         eachInOwnTransaction.executeWithoutResult {
-            val orderId = paymentRepository.findById(paymentId).map { it.orderId }.orElse(null) ?: return@executeWithoutResult
+            val orderId = paymentRepository.findOrderIdById(paymentId) ?: return@executeWithoutResult
             val order = orderRepository.findForUpdateById(orderId) ?: return@executeWithoutResult
-            // 주문을 잠근 뒤 다시 읽는다. 그 사이 진행 중이던 승인이 끝났을 수 있다.
-            val payment = paymentRepository.findById(paymentId).orElseThrow()
-            if (payment.status != PaymentStatus.CONFIRMING) return@executeWithoutResult
+            val payment = paymentRepository.findById(paymentId).orElse(null) ?: return@executeWithoutResult
+            val now = Instant.now(clock)
+            // 잠금을 기다리는 사이 승인이 끝났거나, 같은 paymentKey로 다시 시도해 막 시작한 승인이면 건드리지 않는다.
+            if (payment.status != PaymentStatus.CONFIRMING || !payment.attemptedAt.isBefore(now.minus(properties.confirmingGrace))) {
+                return@executeWithoutResult
+            }
             val wasPending = order.status == OrderStatus.PENDING_PAYMENT
-            if (settle(order, payment, Instant.now(clock)) == Settled.PAID && !wasPending) {
-                // 주문이 이미 취소되었거나 다른 결제로 끝난 뒤에 승인된 결제다. 돈만 빠져나가지 않게 바로 환불한다.
-                if (toss.cancel(payment.paymentKey, "이미 처리된 주문의 결제")) {
-                    payment.refund()
-                    log.warn("이미 처리된 주문의 승인된 결제를 환불했다: order={}, payment={}", orderId, paymentId)
-                } else {
-                    log.error("이미 처리된 주문의 승인된 결제를 환불하지 못했다: order={}, payment={}", orderId, paymentId)
-                }
+            if (approvals.settle(order, payment, now) == Settled.PAID && !wasPending) {
+                payment.requireRefund()
+                refund(payment)
             }
         }
     }
 
-    private enum class Settled { PAID, REJECTED, UNKNOWN }
-
-    private fun settle(order: Order, payment: Payment, now: Instant): Settled =
-        when (val outcome = toss.lookUp(payment.paymentKey, payment.tossOrderId, payment.amount)) {
-            is TossPayments.Outcome.Paid -> {
-                payment.approve(outcome.payment.method ?: "기타", outcome.payment.approvedAt?.toInstant() ?: now, outcome.payment.receipt?.url)
-                if (order.status == OrderStatus.PENDING_PAYMENT) order.markPaid(now)
-                log.info("결과를 모르던 승인이 승인된 것을 확인했다: order={}, payment={}", order.id, payment.id)
-                Settled.PAID
-            }
-            is TossPayments.Outcome.Rejected -> {
-                payment.reject(outcome.code)
-                Settled.REJECTED
-            }
-            TossPayments.Outcome.Unknown -> Settled.UNKNOWN
+    /** 주문에 쓰이지 않았는데 승인된 결제를 다시 환불한다. 토스 멱등 키가 결제마다 같으므로 두 번 환불되지 않는다. */
+    fun refundUnused(paymentId: Long) {
+        eachInOwnTransaction.executeWithoutResult {
+            val orderId = paymentRepository.findOrderIdById(paymentId) ?: return@executeWithoutResult
+            orderRepository.findForUpdateById(orderId) ?: return@executeWithoutResult
+            val payment = paymentRepository.findById(paymentId).orElse(null) ?: return@executeWithoutResult
+            if (payment.status != PaymentStatus.DONE || !payment.refundRequired) return@executeWithoutResult
+            refund(payment)
         }
+    }
+
+    private fun refund(payment: Payment) {
+        if (toss.cancel(payment.paymentKey, UNUSED_REFUND_REASON)) {
+            payment.refund()
+            log.warn("주문에 쓰이지 않은 승인된 결제를 환불했다: order={}, payment={}", payment.orderId, payment.id)
+        } else {
+            log.error("주문에 쓰이지 않은 승인된 결제를 환불하지 못했다. 다음 회차에 다시 시도한다: order={}, payment={}", payment.orderId, payment.id)
+        }
+    }
 
     private companion object {
-        val BATCH: PageRequest = PageRequest.of(0, 100)
+        const val UNUSED_REFUND_REASON = "이미 처리된 주문의 결제"
     }
 }
