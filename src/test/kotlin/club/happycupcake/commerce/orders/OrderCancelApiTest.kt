@@ -8,6 +8,8 @@ import club.happycupcake.commerce.support.SignedIn
 import club.happycupcake.commerce.support.TestUsers
 import club.happycupcake.commerce.support.signedIn
 import com.jayway.jsonpath.JsonPath
+import java.time.Duration
+import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -65,8 +67,11 @@ class OrderCancelApiTest(
         val again = cancel(user, id)
 
         assertThat(again).hasStatus(HttpStatus.OK)
-        assertThat(JsonPath.read<String>(again.response.contentAsString, "$.cancelledAt"))
-            .isEqualTo(JsonPath.read<String>(first.response.contentAsString, "$.cancelledAt"))
+        // 첫 응답은 저장 전 메모리의 시각(나노초), 다시 읽은 응답은 Postgres가 마이크로초로 반올림한 시각이라 1마이크로초까지 다를 수 있다.
+        val firstCancelledAt = OffsetDateTime.parse(JsonPath.read<String>(first.response.contentAsString, "$.cancelledAt"))
+        val againCancelledAt = OffsetDateTime.parse(JsonPath.read<String>(again.response.contentAsString, "$.cancelledAt"))
+        assertThat(Duration.between(firstCancelledAt, againCancelledAt).abs())
+            .isLessThanOrEqualTo(Duration.ofNanos(1_000))
         assertThat(stock(product)).isEqualTo(5)
     }
 
