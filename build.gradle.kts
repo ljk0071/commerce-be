@@ -34,6 +34,13 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-data-redis")
     implementation("org.springframework.boot:spring-boot-starter-session-data-redis")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
+    implementation("org.springframework.boot:spring-boot-starter-actuator")
+    implementation("org.springframework.boot:spring-boot-starter-opentelemetry")
+    // Boot BOM에 없어 버전을 적는다. 둘 다 Boot 4.2 레퍼런스가 안내하는 별도 프로젝트다.
+    // Logback 로그를 OTLP로 보내는 appender. 2.34.0-alpha가 Boot 4.2.0 BOM의 OpenTelemetry 1.68.0을 쓴다.
+    implementation("io.opentelemetry.instrumentation:opentelemetry-logback-appender-1.0:2.34.0-alpha")
+    // JDBC 쿼리 span. 바인딩 값은 기록하지 않는다(jdbc.datasource-proxy.include-parameter-values 기본값 false).
+    implementation("net.ttddyy.observation:datasource-micrometer-spring-boot:2.3.1")
     implementation("org.hibernate.orm:hibernate-envers")
     implementation("org.springframework.data:spring-data-envers")
     implementation("org.jetbrains.kotlin:kotlin-reflect")

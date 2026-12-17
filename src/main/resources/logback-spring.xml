@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Boot 기본과 같은 콘솔 로그에 OTLP로 보내는 OpenTelemetry appender를 더한다(docs/observability.md).
+  콘솔 줄의 [trace id-span id]는 Boot 기본 형식(logging.pattern.correlation)이다.
+  OTEL appender는 ObservabilityConfig가 OpenTelemetry를 넘긴 뒤부터 보낸다. 주소가 없으면 내보낼 곳이 없어 버린다.
+  OTEL appender의 기본값은 MDC, key-value, 메시지 인자를 속성으로 남기지 않는다.
+-->
+<configuration>
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+    <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+
+    <appender name="OTEL" class="io.opentelemetry.instrumentation.logback.appender.v1_0.OpenTelemetryAppender"/>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="OTEL"/>
+    </root>
+
+    <!-- 로컬 프로필은 SQL 바인딩 값(이메일, 주소 등)을 trace로 찍는다. 콘솔에만 남기고 OTLP로는 보내지 않는다. -->
+    <logger name="org.hibernate.orm.jdbc.bind" additivity="false">
+        <appender-ref ref="CONSOLE"/>
+    </logger>
+</configuration>
