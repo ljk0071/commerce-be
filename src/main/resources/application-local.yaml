@@ -31,3 +31,9 @@ logging:
   level:
     org.hibernate.SQL: debug
     org.hibernate.orm.jdbc.bind: trace
+
+# 로컬은 요청마다 트레이스를 남긴다.
+management:
+  tracing:
+    sampling:
+      probability: 1.0
