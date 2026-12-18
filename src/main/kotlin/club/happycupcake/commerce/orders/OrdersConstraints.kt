@@ -7,6 +7,12 @@ object OrdersConstraints {
         const val TOSS_ORDER_ID_PATTERN = "^[A-Za-z0-9_-]{6,64}$"
         const val AMOUNT_MINIMUM = 0L
     }
+    object CreateOrderRequest {
+        const val EXPECTED_ITEMS_MAX_ITEMS = 100
+    }
+    object ExpectedCartItem {
+        const val QUANTITY_MINIMUM = 1L
+    }
     object OrderLineResponse {
         const val QUANTITY_MINIMUM = 1L
     }

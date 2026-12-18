@@ -61,6 +61,7 @@ class PaymentService(
             amount = won(order.total),
             customerName = user.name,
             customerEmail = user.email,
+            paymentDueAt = responses.time(order.paymentDueAt),
         )
     }
 
