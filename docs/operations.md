@@ -1,0 +1,48 @@
+# 운영: 이미지 배포와 JVM 진단
+
+## 배포 흐름
+
+1. main에 push하면 CI(`.github/workflows/ci.yml`)가 테스트하고 jar를 만든다.
+2. `image` 작업이 `Dockerfile`로 이미지를 만들어 `ghcr.io/ljk0071/commerce-be`에 `main-<실행번호>-<sha7>`와 `main` 태그로 올린다.
+3. 같은 작업이 HMAC-SHA256으로 서명한 웹훅을 `https://commerce-deploy.cheotmadi.app`에 보낸다. 키는 GitHub Secrets `DEPLOY_HOOK_KEY`와 Vault `secret/commerce/deploy-hook`에만 있다.
+4. 서버의 `hook` 컨테이너(`/opt/commerce/hook.py`)가 서명과 5분 시간 창을 확인하고 `/run/commerce/kick/now`에 태그를 적는다. `commerce-deploy.path`가 이를 보고 `/opt/commerce/deploy.sh`를 실행한다.
+5. `deploy.sh`는 `main` 이미지를 받아 digest를 `/opt/commerce/.env`(`APP_IMAGE`)에 적고 `docker compose up -d app`으로 바꾼다. `/actuator/health/readiness`가 2분 안에 200이 아니면 이전 digest로 되돌린다.
+6. 웹훅이 빠져도 `commerce-deploy.timer`가 15분마다 같은 스크립트를 돈다.
+
+CI는 서버에 접속하지 않는다. 웹훅은 "확인하라"는 신호일 뿐이고, 무엇을 띄울지는 서버가 GHCR에서 정한다.
+
+- 배포 기록: `journalctl -u commerce-deploy`, 지금 버전: `cat /opt/commerce/release`
+- 되돌리기: `.env`의 `APP_IMAGE`를 원하는 digest(`ghcr.io/ljk0071/commerce-be@sha256:…`)로 바꾸고 `docker compose up -d app`
+- 컨테이너를 바꾸는 동안(수십 초) 요청은 실패한다. 무중단 배포는 아직 없다.
+
+## 이미지와 JVM 옵션
+
+기반 이미지는 `eclipse-temurin:25-jre-noble`(Ubuntu)이다. Alpine(musl)은 쓰지 않는다. 앱 실행에는 JRE로 충분하고, jcmd 같은 진단 도구는 아래처럼 JDK 컨테이너를 붙여 쓴다. jar는 Spring Boot 레이어로 풀어 넣어, 의존성이 바뀌지 않은 배포는 앱 레이어만 받는다.
+
+`JAVA_OPTS`(Dockerfile)의 기본값:
+
+| 옵션 | 이유 |
+|------|------|
+| `-XX:+UseG1GC` | 메모리 1792MB 미만 컨테이너에서 JVM이 스스로 Serial GC를 고른다(운영 1200MB에서 실제로 그랬다) |
+| `-XX:InitialRAMPercentage=60 -XX:MaxRAMPercentage=60` | 힙을 컨테이너 한도의 60%로 고정. 나머지는 메타스페이스, 코드 캐시, 스레드, 다이렉트 버퍼 |
+| `-XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/jvm` | OOM 때 힙 덤프를 남긴다. 덤프에는 개인정보와 비밀값이 들어 있을 수 있어 폴더 권한은 700이다 |
+| `-XX:+ExitOnOutOfMemoryError` | OOM 뒤 반쯤 망가진 프로세스로 버티지 않고 종료해 Docker가 다시 띄운다 |
+| `-XX:ErrorFile=/jvm/hs_err_pid%p.log` | JVM 충돌 로그를 컨테이너 밖에 남긴다 |
+| `-Xlog:gc*,safepoint:file=/jvm/gc.log:…:filecount=5,filesize=10M` | GC 로그, 10MB × 5개로 순환 |
+| `-XX:NativeMemoryTracking=summary` | 컨테이너가 메모리로 죽을 때 힙 밖 사용량을 jcmd로 본다 |
+
+서버는 `/var/lib/commerce/jvm`을 `/jvm`에 붙인다. 같은 이름의 힙 덤프(`java_pid1.hprof`)가 있으면 JVM은 덮어쓰지 않으므로, 덤프를 확인한 뒤에는 옮기거나 지운다.
+
+Spring 쪽은 graceful shutdown(20초)과 readiness·liveness probe를 켰다. compose는 컨테이너를 멈출 때 30초를 기다린다. `/actuator/health`는 로그인 없이 상태(UP/DOWN)만 보여 준다.
+
+## jcmd로 진단
+
+앱 컨테이너의 프로세스 공간에 JDK 컨테이너를 붙인다. 앱과 같은 사용자(10001)여야 붙는다.
+
+```sh
+docker run --rm --pid=container:commerce-app-1 --user 10001:10001 eclipse-temurin:25-jdk-noble jcmd 1 VM.native_memory summary
+docker run --rm --pid=container:commerce-app-1 --user 10001:10001 eclipse-temurin:25-jdk-noble jcmd 1 GC.heap_info
+docker run --rm --pid=container:commerce-app-1 --user 10001:10001 eclipse-temurin:25-jdk-noble jcmd 1 Thread.print
+```
+
+힙 덤프를 직접 뜨려면 `-v /var/lib/commerce/jvm:/jvm`을 붙이고 `jcmd 1 GC.heap_dump /jvm/manual.hprof`.

@@ -1,6 +1,6 @@
 # The image CI pushes to ghcr.io/ljk0071/commerce-be. It runs the Spring Boot jar the build job made.
 # Base: Eclipse Temurin JRE on Ubuntu noble, not Alpine, so glibc, DNS and fonts behave as on any Linux host.
-# A JRE runs the app; a JDK only adds tools such as jcmd, which docs/operations.md attaches from a JDK container.
+# A JRE runs the app; a JDK only adds tools such as jcmd, which docs/operations.md runs from a JDK container.
 FROM eclipse-temurin:25-jre-noble AS extract
 WORKDIR /x
 COPY app.jar app.jar
