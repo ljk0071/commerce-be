@@ -5,9 +5,9 @@ import club.happycupcake.commerce.auth.domain.UserRepository
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
-import kotlin.jvm.optionals.getOrNull
 import org.hibernate.exception.ConstraintViolationException
 import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.data.repository.findByIdOrNull
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -44,7 +44,7 @@ class AuthService(
 
     /** 탈퇴한 회원은 찾지 못한다. */
     @Transactional(readOnly = true)
-    fun findUser(id: UUID): User? = userRepository.findById(id).getOrNull()
+    fun findUser(id: UUID): User? = userRepository.findByIdOrNull(id)
 
     private fun DataIntegrityViolationException.violates(constraintName: String): Boolean =
         generateSequence<Throwable>(this) { it.cause }

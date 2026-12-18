@@ -9,11 +9,13 @@ import club.happycupcake.commerce.cart.domain.CartRepository
 import club.happycupcake.commerce.catalog.domain.ProductRepository
 import club.happycupcake.commerce.catalog.service.CatalogService.Companion.stockStatus
 import club.happycupcake.commerce.catalog.service.CatalogService.Companion.won
+import club.happycupcake.commerce.common.InsertIfAbsent
 import club.happycupcake.commerce.common.UuidV7
 import club.happycupcake.commerce.common.controller.dto.response.Image
 import java.net.URI
 import java.util.UUID
 import org.springframework.data.repository.findByIdOrNull
+import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
@@ -28,6 +30,8 @@ class CartService(
     private val cartItemRepository: CartItemRepository,
     private val productRepository: ProductRepository,
     private val shipping: ShippingProperties,
+    private val jdbc: JdbcClient,
+    private val insertIfAbsent: InsertIfAbsent,
 ) {
 
     @Transactional(readOnly = true)
@@ -63,9 +67,13 @@ class CartService(
         return toResponse(cart)
     }
 
-    /** 사용자의 장바구니 행을 잠근다. 없으면 만든다. */
+    /** 사용자의 장바구니 행을 잠근다. 없으면 만든다. 두 요청이 동시에 처음 만들어도 하나만 들어간다. */
     fun lock(userId: UUID): Cart {
-        cartRepository.createIfAbsent(UuidV7.generate(), userId)
+        insertIfAbsent {
+            jdbc.sql("insert into carts (id, user_id, created_at, updated_at) values (?, ?, current_timestamp, current_timestamp)")
+                .params(UuidV7.generate(), userId)
+                .update()
+        }
         return cartRepository.findForUpdateByUserId(userId)!!
     }
 
