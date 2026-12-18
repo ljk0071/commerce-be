@@ -2,6 +2,7 @@ package club.happycupcake.commerce.auth.domain
 
 import club.happycupcake.commerce.common.UuidV7
 import club.happycupcake.commerce.common.jpa.BaseEntity
+import club.happycupcake.commerce.common.jpa.JpaFieldSetter
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.Table
@@ -9,9 +10,9 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import org.hibernate.annotations.SQLDelete
-import org.hibernate.jdbc.Expectation
 import org.hibernate.envers.Audited
 import org.hibernate.envers.NotAudited
+import org.hibernate.jdbc.Expectation
 
 /**
  * 회원. 이메일은 소문자로 저장하고, 탈퇴하지 않은 회원끼리만 유일하다(`users_email_uk` 부분 인덱스).
@@ -28,7 +29,7 @@ class User(email: String, name: String) : BaseEntity() {
 
     @Column(name = "email", nullable = false, length = 254)
     var email: String = email.lowercase()
-        protected set
+        @JpaFieldSetter protected set
 
     /** BCrypt 해시. 변경 이력에는 남기지 않는다. 바뀐 시각은 [passwordChangedAt]으로 이력에 남는다. */
     @NotAudited

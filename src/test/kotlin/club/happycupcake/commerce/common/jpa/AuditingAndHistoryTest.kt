@@ -68,6 +68,10 @@ class AuditingAndHistoryTest(
         assertThat(revisions.map { it.metadata.getDelegate<Revision>().actorId }).containsOnly(actor)
         assertThat(revisions[1].entity.name).isEqualTo("바뀐 이름")
         assertThat(revisions[0].metadata.revisionInstant).isPresent
+        val delegates = revisions.map { it.metadata.getDelegate<Revision>() }
+        assertThat(delegates.map { it.id!! }).isSorted().doesNotHaveDuplicates()
+        assertThat(delegates.map { it.revisedAt }).doesNotContainNull()
+        assertThat(renamed.deletedAt).isNull()
     }
 
     @Test

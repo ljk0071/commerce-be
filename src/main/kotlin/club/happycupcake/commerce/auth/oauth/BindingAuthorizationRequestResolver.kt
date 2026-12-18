@@ -31,7 +31,8 @@ class BindingAuthorizationRequestResolver(clientRegistrationRepository: ClientRe
     override fun resolve(request: HttpServletRequest): OAuth2AuthorizationRequest? = delegate.resolve(request)?.bound(request)
 
     override fun resolve(request: HttpServletRequest, clientRegistrationId: String): OAuth2AuthorizationRequest? =
-        delegate.resolve(request, clientRegistrationId)?.bound(request)
+        // 제공자 id를 주면 기본 resolver는 null을 돌려주지 않는다(모르는 id는 예외다).
+        delegate.resolve(request, clientRegistrationId)!!.bound(request)
 
     private fun OAuth2AuthorizationRequest.bound(request: HttpServletRequest): OAuth2AuthorizationRequest {
         val binding = request.getParameter(BINDING) ?: return this

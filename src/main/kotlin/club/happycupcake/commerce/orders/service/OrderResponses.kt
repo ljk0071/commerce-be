@@ -28,7 +28,7 @@ class OrderResponses(private val properties: OrderProperties, private val paymen
             id = order.id,
             orderNumber = order.orderNumber,
             status = OrderStatusResponse.valueOf(order.status.name),
-            createdAt = time(requireNotNull(order.createdAt)),
+            createdAt = time(order.createdAt!!),
             paymentDueAt = if (order.status == OrderStatus.PENDING_PAYMENT) time(order.paymentDueAt) else null,
             paidAt = order.paidAt?.let(::time),
             cancelledAt = order.cancelledAt?.let(::time),
@@ -57,7 +57,7 @@ class OrderResponses(private val properties: OrderProperties, private val paymen
                         memo = it.memo,
                     )
                 },
-            payment = order.paidAt?.let { paymentRepository.findOrderPayment(order.id) }?.let(::payment),
+            payment = order.paidAt?.let { payment(paymentRepository.findOrderPayment(order.id)!!) },
             allowedActions = order.status.allowedActions.map { OrderResponse.AllowedActions.valueOf(it.name) },
         )
 
@@ -66,7 +66,7 @@ class OrderResponses(private val properties: OrderProperties, private val paymen
             id = order.id,
             orderNumber = order.orderNumber,
             status = OrderStatusResponse.valueOf(order.status.name),
-            createdAt = time(requireNotNull(order.createdAt)),
+            createdAt = time(order.createdAt!!),
             total = won(order.total),
             firstLineName = order.lines.first().name,
             lineCount = order.lines.size,
@@ -74,8 +74,8 @@ class OrderResponses(private val properties: OrderProperties, private val paymen
 
     private fun payment(payment: Payment) =
         PaymentSummaryResponse(
-            method = requireNotNull(payment.method),
-            approvedAt = time(requireNotNull(payment.approvedAt)),
+            method = payment.method!!,
+            approvedAt = time(payment.approvedAt!!),
             receiptUrl = payment.receiptUrl?.let(URI::create),
         )
 

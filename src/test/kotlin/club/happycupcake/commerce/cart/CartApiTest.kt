@@ -1,6 +1,8 @@
 package club.happycupcake.commerce.cart
 
 import club.happycupcake.commerce.TestcontainersConfiguration
+import club.happycupcake.commerce.cart.domain.CartItemRepository
+import club.happycupcake.commerce.cart.domain.CartRepository
 import club.happycupcake.commerce.cart.service.CartService
 import club.happycupcake.commerce.catalog.CatalogTestData
 import club.happycupcake.commerce.common.UuidV7
@@ -33,6 +35,8 @@ class CartApiTest(
     @Autowired private val users: TestUsers,
     @Autowired private val cartService: CartService,
     @Autowired private val jdbc: JdbcTemplate,
+    @Autowired private val carts: CartRepository,
+    @Autowired private val cartItems: CartItemRepository,
 ) {
 
     @Test
@@ -214,6 +218,27 @@ class CartApiTest(
 
         assertThat(productIds(cart(user))).containsExactlyInAnyOrderElementsOf(products.map { it.id })
         assertThat(jdbc.queryForObject("select count(*) from carts where user_id = ?", Int::class.java, user.userId)).isEqualTo(1)
+    }
+
+    @Test
+    fun `담은 뒤 판매를 멈춘(삭제된) 상품은 장바구니에 보이지 않고 그 장바구니로는 주문할 수 없다`() {
+        val user = users.signUp()
+        val product = data.product(data.category())
+        assertThat(set(user, product.id, 1)).hasStatus(HttpStatus.OK)
+        val cart = carts.findByUserId(user.userId)!!
+        val item = cartItems.findByCartIdAndProductId(cart.id, product.id)!!
+        assertThat(listOf(cart.createdAt, cart.updatedAt, item.createdAt, item.updatedAt)).doesNotContainNull()
+
+        jdbc.update("update products set deleted_at = now() where id = ?", product.id)
+
+        assertThat(cart(user)).bodyJson().extractingPath("$.items").asArray().isEmpty()
+        val order =
+            mvc.post().uri("/api/v1/orders").signedIn(user).header("Idempotency-Key", UUID.randomUUID().toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"shippingAddress":{"recipient":"김테스트","phone":"01012345678","postalCode":"06236","address1":"서울시 강남구 테헤란로 1"}}""")
+                .exchange()
+        assertThat(order).hasStatus(HttpStatus.CONFLICT)
+        assertThat(order).bodyJson().extractingPath("$.code").isEqualTo("OUT_OF_STOCK")
     }
 
     private fun set(user: SignedIn, productId: UUID, quantity: Int): MvcTestResult =

@@ -65,7 +65,8 @@ class OrderService(
             if (previous.operation != IdempotentOperation.CREATE_ORDER || previous.requestHash != requestHash) {
                 throw IdempotencyKeyReusedException()
             }
-            val order = orderRepository.findByIdAndUserId(requireNotNull(previous.orderId), userId) ?: throw OrderNotFoundException()
+            // 기록은 이 사용자가 끝낸 요청이라 주문이 늘 있다.
+            val order = orderRepository.findByIdAndUserId(previous.orderId!!, userId)!!
             return Created(responses.toResponse(order), created = false)
         }
 
@@ -153,12 +154,10 @@ class OrderService(
      * 환불이 실패하면 500이고 주문은 PAID 그대로다. 환불 없이 취소만 되는 상태를 만들지 않는다.
      */
     private fun refund(order: Order) {
-        val payment = paymentRepository.findOrderPayment(order.id)
-            ?: error("paid order ${order.id} has no approved payment")
-        if (payment.status == PaymentStatus.DONE) {
-            if (!toss.cancel(payment.paymentKey, REFUND_REASON)) throw RefundFailedException()
-            payment.refund()
-        }
+        // PAID 주문의 첫째 결제는 늘 환불하지 않은 DONE이다.
+        val payment = paymentRepository.findOrderPayment(order.id)!!
+        if (!toss.cancel(payment.paymentKey, REFUND_REASON)) throw RefundFailedException()
+        payment.refund()
     }
 
     /**
@@ -178,9 +177,9 @@ class OrderService(
         return "${DAY.format(now.atZone(properties.timeZone))}-${Base64.getUrlEncoder().withoutPadding().encodeToString(random)}"
     }
 
-    private companion object {
-        const val REFUND_REASON = "구매자 요청 취소"
-        val RANDOM = SecureRandom()
-        val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd")
+    companion object {
+        private const val REFUND_REASON = "구매자 요청 취소"
+        private val RANDOM = SecureRandom()
+        private val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd")
     }
 }

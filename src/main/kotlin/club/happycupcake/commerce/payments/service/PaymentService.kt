@@ -15,7 +15,6 @@ import club.happycupcake.commerce.orders.service.OrderExpiry
 import club.happycupcake.commerce.orders.service.OrderNotFoundException
 import club.happycupcake.commerce.orders.service.OrderResponses
 import club.happycupcake.commerce.payments.domain.PaymentRepository
-import club.happycupcake.commerce.payments.domain.PaymentStatus
 import club.happycupcake.commerce.payments.domain.findOrderPayment
 import club.happycupcake.commerce.payments.toss.TossPayments
 import club.happycupcake.commerce.payments.toss.TossProperties
@@ -74,7 +73,8 @@ class PaymentService(
             if (previous.operation != IdempotentOperation.CONFIRM_PAYMENT || previous.requestHash != requestHash) {
                 throw IdempotencyKeyReusedException()
             }
-            return responses.toResponse(orderRepository.findByIdAndUserId(requireNotNull(previous.orderId), userId) ?: throw OrderNotFoundException())
+            // 기록은 이 사용자가 끝낸 요청이라 주문이 늘 있다.
+            return responses.toResponse(orderRepository.findByIdAndUserId(previous.orderId!!, userId)!!)
         }
 
         val order = orderRepository.findForUpdateByIdAndUserId(orderId, userId) ?: throw OrderNotFoundException()
@@ -99,7 +99,7 @@ class PaymentService(
                 val now = Instant.now(clock)
                 paymentRepository.findById(paymentId).orElseThrow().approve(
                     method = paid.method ?: "기타",
-                    approvedAt = paid.approvedAt?.toInstant() ?: now,
+                    approvedAt = if (paid.approvedAt != null) paid.approvedAt.toInstant() else now,
                     receiptUrl = paid.receipt?.url,
                 )
                 order.markPaid(now)
@@ -121,8 +121,8 @@ class PaymentService(
         return responses.toResponse(order)
     }
 
-    private fun paidWith(order: Order): String? =
-        paymentRepository.findOrderPayment(order.id)?.takeIf { it.status == PaymentStatus.DONE }?.paymentKey
+    /** PAID 주문에는 승인된(DONE) 결제가 늘 있다. */
+    private fun paidWith(order: Order): String = paymentRepository.findOrderPayment(order.id)!!.paymentKey
 
     private fun requirePayable(order: Order, now: Instant) {
         if (!order.isPayable(now)) throw OrderNotPayableException(order.status, expired = order.status == OrderStatus.PENDING_PAYMENT)

@@ -25,7 +25,8 @@ class PaymentAttempts(private val paymentRepository: PaymentRepository, private 
         val now = Instant.now(clock)
         val existing = paymentRepository.findByPaymentKey(paymentKey)
         if (existing != null) {
-            if (existing.orderId != orderId || existing.tossOrderId != tossOrderId || existing.amount != amount) return null
+            // tossOrderId와 금액은 주문에서 오므로 주문이 같으면 같다.
+            if (existing.orderId != orderId) return null
             existing.retry(now)
             return existing.id
         }

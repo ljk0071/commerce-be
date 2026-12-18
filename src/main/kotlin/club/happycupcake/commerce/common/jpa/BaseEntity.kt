@@ -59,36 +59,36 @@ abstract class BaseEntity {
     @field:Id
     @field:Column(name = "id", nullable = false, updatable = false)
     var id: UUID = UuidV7.generate()
-        protected set
+        @JpaFieldSetter protected set
 
     @Version
     @Column(name = "version", nullable = false)
     var version: Long? = null
-        protected set
+        @JpaFieldSetter protected set
 
     @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
     var createdAt: Instant? = null
-        protected set
+        @JpaFieldSetter protected set
 
     @LastModifiedDate
     @Column(name = "updated_at", nullable = false)
     var updatedAt: Instant? = null
-        protected set
+        @JpaFieldSetter protected set
 
     @CreatedBy
     @Column(name = "created_by", updatable = false)
     var createdBy: UUID? = null
-        protected set
+        @JpaFieldSetter protected set
 
     @LastModifiedBy
     @Column(name = "updated_by")
     var updatedBy: UUID? = null
-        protected set
+        @JpaFieldSetter protected set
 
     /** 조회되는 엔티티는 항상 null이다. 삭제된 행은 [SQLRestriction]으로 걸러진다. */
     @NotAudited
     @Column(name = "deleted_at", insertable = false, updatable = false)
     var deletedAt: Instant? = null
-        protected set
+        @JpaFieldSetter protected set
 }

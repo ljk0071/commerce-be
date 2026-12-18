@@ -1,7 +1,14 @@
 package club.happycupcake.commerce.auth
 
 import club.happycupcake.commerce.TestcontainersConfiguration
+import club.happycupcake.commerce.auth.controller.dto.response.OAuthProvider
 import club.happycupcake.commerce.auth.oauth.AppleClientSecret
+import club.happycupcake.commerce.auth.oauth.OAuthLoginCodes
+import club.happycupcake.commerce.auth.oauth.OAuthLoginFailureHandler
+import club.happycupcake.commerce.auth.oauth.OAuthLoginSuccessHandler
+import club.happycupcake.commerce.auth.oauth.RedisAuthorizationRequestRepository
+import club.happycupcake.commerce.auth.oauth.SocialAccounts
+import club.happycupcake.commerce.auth.oauth.SocialProfile
 import club.happycupcake.commerce.support.FakeOAuthConfiguration
 import club.happycupcake.commerce.support.FakeOAuthProvider
 import club.happycupcake.commerce.support.FakeOAuthProvider.Profile
@@ -9,11 +16,14 @@ import club.happycupcake.commerce.support.OAuthFlow
 import club.happycupcake.commerce.support.OAuthFlow.Companion.FRONTEND_HOST
 import club.happycupcake.commerce.support.TestUsers
 import com.jayway.jsonpath.JsonPath
+import jakarta.servlet.http.Cookie
 import java.security.MessageDigest
+import java.time.Duration
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -24,8 +34,15 @@ import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.mock.web.MockHttpServletRequest
+import org.springframework.mock.web.MockHttpServletResponse
+import org.springframework.security.authentication.BadCredentialsException
+import org.springframework.security.authentication.TestingAuthenticationToken
+import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest
 import org.springframework.test.web.servlet.assertj.MockMvcTester
 import org.springframework.test.web.servlet.assertj.MvcTestResult
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 
 /** 소셜 로그인(BACKEND_GUIDE "소셜 로그인"). 제공자는 [FakeOAuthProvider]가 흉내 낸다. */
 @SpringBootTest
@@ -38,6 +55,11 @@ class OAuthLoginTest(
     @Autowired private val users: TestUsers,
     @Autowired private val jdbc: JdbcTemplate,
     @Autowired private val redis: StringRedisTemplate,
+    @Autowired private val successHandler: OAuthLoginSuccessHandler,
+    @Autowired private val failureHandler: OAuthLoginFailureHandler,
+    @Autowired private val accounts: SocialAccounts,
+    @Autowired private val codes: OAuthLoginCodes,
+    @Autowired private val transactionManager: PlatformTransactionManager,
 ) {
 
     @Test
@@ -182,6 +204,94 @@ class OAuthLoginTest(
     }
 
     @Test
+    fun `네이버 사용자 정보에 response나 id가 없으면 OAUTH_FAILED이고 회원을 만들지 않는다`() {
+        for (subject in listOf(FakeOAuthProvider.NAVER_NO_RESPONSE, FakeOAuthProvider.NAVER_NO_ID)) {
+            val started = flow.start("naver")
+            val code = "code-${UUID.randomUUID()}"
+            provider.grant("naver", code, Profile(subject, "naver-${UUID.randomUUID()}@example.com", "네이버"), started.nonce)
+
+            val callback = flow.callback(started, code)
+
+            assertThat(callback.response.getHeader("Location")).isEqualTo("http://$FRONTEND_HOST/auth/oauth/callback?error=OAUTH_FAILED")
+            assertThat(jdbc.queryForObject("select count(*) from social_accounts where subject = ?", Int::class.java, subject)).isZero()
+        }
+    }
+
+    @Test
+    fun `인가 요청 없이 끝난 소셜 로그인이나 소셜 로그인이 아닌 인증·실패는 OAUTH_FAILED다`() {
+        val success = MockHttpServletResponse()
+        val failure = MockHttpServletResponse()
+
+        successHandler.onAuthenticationSuccess(MockHttpServletRequest(), success, TestingAuthenticationToken("user", null))
+        failureHandler.onAuthenticationFailure(MockHttpServletRequest(), failure, BadCredentialsException("소셜 로그인이 아니다"))
+
+        assertThat(listOf(success.redirectedUrl, failure.redirectedUrl)).containsOnly("/auth/oauth/callback?error=OAUTH_FAILED")
+    }
+
+    @Test
+    fun `인가 요청은 state와 그 브라우저의 state 쿠키가 있을 때만 꺼내고, 한 번 꺼내면 없다`() {
+        val repository = RedisAuthorizationRequestRepository(redis, Duration.ofMinutes(10))
+        val state = "state-${UUID.randomUUID()}"
+        val saved =
+            OAuth2AuthorizationRequest.authorizationCode()
+                .authorizationUri("https://accounts.example.com/o/oauth2/auth")
+                .clientId(FakeOAuthProvider.GOOGLE_CLIENT_ID)
+                .redirectUri("http://localhost/login/oauth2/code/google")
+                .state(state)
+                .build()
+        repository.saveAuthorizationRequest(saved, MockHttpServletRequest(), MockHttpServletResponse())
+        fun callback(withState: Boolean = true) =
+            MockHttpServletRequest().apply {
+                if (withState) setParameter("state", state)
+                setCookies(Cookie(RedisAuthorizationRequestRepository.COOKIE, state))
+            }
+
+        assertThat(repository.loadAuthorizationRequest(callback(withState = false))).isNull()
+        assertThat(repository.removeAuthorizationRequest(callback(withState = false), MockHttpServletResponse())).isNull()
+        assertThat(repository.loadAuthorizationRequest(callback())?.state).isEqualTo(state)
+        assertThat(repository.removeAuthorizationRequest(callback(), MockHttpServletResponse())?.state).isEqualTo(state)
+        assertThat(repository.loadAuthorizationRequest(callback())).isNull()
+        assertThat(repository.removeAuthorizationRequest(callback(), MockHttpServletResponse())).isNull()
+    }
+
+    @Test
+    fun `코드를 받은 회원이 교환 전에 탈퇴했으면 400 OAUTH_CODE_INVALID다`() {
+        val binding = flow.newBinding()
+
+        val result = flow.exchange(codes.issue(UUID.randomUUID(), binding), binding)
+
+        assertThat(result).hasStatus(HttpStatus.BAD_REQUEST)
+        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("OAUTH_CODE_INVALID")
+    }
+
+    @Test
+    fun `처음 로그인하는 사이 같은 계정이 먼저 연결되면 그 회원으로, 같은 이메일로 먼저 가입되면 EMAIL_TAKEN이다`() {
+        for (linkedFirst in listOf(true, false)) {
+            val profile = SocialProfile(OAuthProvider.google, "g-${UUID.randomUUID()}", "race-${UUID.randomUUID()}@example.com", "경합")
+            val winner = UUID.randomUUID()
+            val executor = Executors.newSingleThreadExecutor()
+            val pending =
+                TransactionTemplate(transactionManager).execute {
+                    jdbc.update("insert into users (id, email, name, version, created_at, updated_at) values (?, ?, '먼저', 0, now(), now())", winner, profile.email)
+                    if (linkedFirst) {
+                        jdbc.update("insert into social_accounts (provider, subject, user_id, created_at) values ('google', ?, ?, now())", profile.subject, winner)
+                    }
+                    // 커밋하기 전에 로그인을 시작해, 회원을 넣다가 이메일 유일 인덱스에서 이 트랜잭션을 기다리게 한다.
+                    executor.submit(Callable { accounts.findOrCreate(profile) }).also { awaitLockWaiter() }
+                }!!
+
+            val result = pending.get(10, TimeUnit.SECONDS)
+            executor.shutdown()
+
+            if (linkedFirst) {
+                assertThat((result as SocialAccounts.Result.SignedIn).user.id).isEqualTo(winner)
+            } else {
+                assertThat(result).isEqualTo(SocialAccounts.Result.EmailTaken)
+            }
+        }
+    }
+
+    @Test
     fun `동의 화면에서 취소하면 OAUTH_CANCELLED다`() {
         val started = flow.start("google")
 
@@ -295,6 +405,14 @@ class OAuthLoginTest(
             .cookie(xsrf).header("X-XSRF-TOKEN", xsrf.value).exchange()
 
         assertThat(login).hasStatus(HttpStatus.UNAUTHORIZED)
+    }
+
+    private fun awaitLockWaiter() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (jdbc.queryForObject("select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'", Int::class.java) == 0) {
+            check(System.nanoTime() < deadline) { "no transaction waited for the users email index" }
+            Thread.sleep(10)
+        }
     }
 
     private fun signIn(providerId: String, profile: Profile): MvcTestResult {

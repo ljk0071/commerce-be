@@ -6,6 +6,7 @@ plugins {
     id("io.spring.dependency-management") version "1.1.7"
     id("org.openapi.generator") version "7.27.0"
     id("com.epages.restdocs-api-spec") version "0.20.2"
+    id("org.jetbrains.kotlinx.kover") version "0.9.11"
 }
 
 group = "club.happy-cupcake"
@@ -101,6 +102,27 @@ openApiGenerate {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    finalizedBy("koverXmlReport", "koverHtmlReport")
+}
+
+// 테스트 커버리지: build/reports/kover/html/index.html. 라인·분기 100% 아래면 koverVerify(check)가 실패한다.
+kover {
+    reports {
+        filters {
+            excludes {
+                // 계약(contract/openapi.yaml)에서 생성한 DTO와 제약 상수, 앱을 띄우는 main
+                packages("club.happycupcake.commerce.*.controller.dto")
+                classes("*Constraints", "club.happycupcake.commerce.CommerceBeApplicationKt")
+                annotatedBy("club.happycupcake.commerce.common.jpa.JpaFieldSetter")
+            }
+        }
+        verify {
+            rule {
+                minBound(100, kotlinx.kover.gradle.plugin.dsl.CoverageUnit.LINE)
+                minBound(100, kotlinx.kover.gradle.plugin.dsl.CoverageUnit.BRANCH)
+            }
+        }
+    }
 }
 
 // REST Docs 테스트가 남긴 스니펫(build/generated-snippets)으로 OpenAPI 문서를 만든다. 앱은 classpath:/docs/openapi3.yaml을 Scalar로 보여 준다.

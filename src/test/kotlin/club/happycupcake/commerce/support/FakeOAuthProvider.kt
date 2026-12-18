@@ -82,7 +82,8 @@ class FakeOAuthProvider : DisposableBean {
                 respond(exchange, 200, mapOf("sub" to p.subject, "email" to p.email, "email_verified" to p.emailVerified, "name" to p.name))
             }
             path == "/v1/nid/me" -> userInfo(exchange)?.let { (_, p) ->
-                respond(exchange, 200, mapOf("resultcode" to "00", "message" to "success", "response" to mapOf("id" to p.subject, "email" to p.email, "name" to p.name)))
+                val response = mapOf("id" to p.subject.takeIf { it != NAVER_NO_ID }, "email" to p.email, "name" to p.name)
+                respond(exchange, 200, mapOf("resultcode" to "00", "message" to "success") + if (p.subject == NAVER_NO_RESPONSE) emptyMap() else mapOf("response" to response))
             }
             else -> respond(exchange, 404, mapOf("error" to "not_found"))
         }
@@ -149,6 +150,12 @@ class FakeOAuthProvider : DisposableBean {
     companion object {
         const val GOOGLE_CLIENT_ID = "google-client-id"
         const val NAVER_CLIENT_ID = "naver-client-id"
+
+        /** 이 subject의 네이버 사용자 정보에는 `response`가 없다. */
+        const val NAVER_NO_RESPONSE = "naver-no-response"
+
+        /** 이 subject의 네이버 사용자 정보에는 `response.id`가 없다. */
+        const val NAVER_NO_ID = "naver-no-id"
         const val APPLE_CLIENT_ID = "club.happycupcake.commerce.web"
         const val APPLE_TEAM_ID = "TEAM123456"
         const val APPLE_KEY_ID = "KEY1234567"

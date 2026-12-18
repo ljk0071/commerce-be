@@ -33,7 +33,7 @@ class AuthService(
             throw EmailTakenException()
         }
         val user = User(email = email, name = name)
-        user.changePassword(passwordHash = requireNotNull(passwordEncoder.encode(password)), changedAt = Instant.now(clock))
+        user.changePassword(passwordHash = passwordEncoder.encode(password)!!, changedAt = Instant.now(clock))
         try {
             return userRepository.saveAndFlush(user)
         } catch (ex: DataIntegrityViolationException) {

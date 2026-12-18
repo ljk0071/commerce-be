@@ -28,7 +28,8 @@ class UnknownApprovals(private val toss: TossPayments) {
         check(payment.status == PaymentStatus.CONFIRMING) { "payment ${payment.id} in ${payment.status} is not confirming" }
         return when (val outcome = toss.lookUp(payment.paymentKey, payment.tossOrderId, payment.amount)) {
             is TossPayments.Outcome.Paid -> {
-                payment.approve(outcome.payment.method ?: "기타", outcome.payment.approvedAt?.toInstant() ?: now, outcome.payment.receipt?.url)
+                val paid = outcome.payment
+                payment.approve(paid.method ?: "기타", if (paid.approvedAt != null) paid.approvedAt.toInstant() else now, paid.receipt?.url)
                 if (order.status == OrderStatus.PENDING_PAYMENT) order.markPaid(now)
                 log.info("결과를 모르던 승인이 승인된 것을 확인했다: order={}, payment={}", order.id, payment.id)
                 Settled.PAID

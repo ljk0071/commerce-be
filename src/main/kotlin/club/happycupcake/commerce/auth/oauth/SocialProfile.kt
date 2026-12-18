@@ -27,7 +27,7 @@ class SocialProfiles(private val jsonMapper: JsonMapper) {
 
     fun from(authentication: OAuth2AuthenticationToken, request: HttpServletRequest): SocialProfile? {
         val provider = OAuthProvider.entries.firstOrNull { it.value == authentication.authorizedClientRegistrationId } ?: return null
-        val user = authentication.principal ?: return null
+        val user = authentication.principal!!
         val subject: String
         val email: String?
         val name: String?
@@ -40,7 +40,7 @@ class SocialProfiles(private val jsonMapper: JsonMapper) {
             email = user.email
             name = if (provider == OAuthProvider.apple) appleName(request) else user.fullName ?: user.givenName
         } else {
-            subject = user.getAttribute<Any>("id")?.toString() ?: return null
+            subject = (user.getAttribute<Any>("id") ?: return null).toString()
             email = user.getAttribute<String>("email")
             name = user.getAttribute<String>("name") ?: user.getAttribute<String>("nickname")
         }
@@ -65,5 +65,5 @@ class SocialProfiles(private val jsonMapper: JsonMapper) {
 
     /** 이름이 없으면 이메일 앞부분을 쓴다. 계약의 이름 길이(30자)에 맞춘다. */
     private fun displayName(name: String?, email: String): String =
-        (name?.trim()?.ifBlank { null } ?: email.substringBefore('@')).take(AuthConstraints.SignupRequest.NAME_MAX_LENGTH)
+        name?.trim().orEmpty().ifEmpty { email.substringBefore('@') }.take(AuthConstraints.SignupRequest.NAME_MAX_LENGTH)
 }

@@ -68,13 +68,8 @@ class OrderExpiry(
 
     /** [from] 다음의 한 배치를 건마다 따로 처리하고, 다음 회차가 이어서 볼 위치를 돌려준다. */
     private fun sweep(step: String, from: Keyset, find: (Keyset) -> List<Keyset>, handle: (UUID) -> Unit): Keyset {
-        val rows =
-            try {
-                find(from)
-            } catch (e: Exception) {
-                log.error("{}: 대상을 찾지 못했다", step, e)
-                return from
-            }
+        // 조회가 실패하면(DB 장애) 이번 회차를 멈춘다. 스케줄러가 기록하고 다음 회차에 같은 위치부터 다시 본다.
+        val rows = find(from)
         for (row in rows) {
             try {
                 handle(row.id)
@@ -124,8 +119,9 @@ class OrderExpiry(
     fun settle(paymentId: UUID) {
         eachInOwnTransaction.executeWithoutResult {
             val orderId = paymentRepository.findOrderIdById(paymentId) ?: return@executeWithoutResult
-            val order = orderRepository.findForUpdateById(orderId) ?: return@executeWithoutResult
-            val payment = paymentRepository.findById(paymentId).orElse(null) ?: return@executeWithoutResult
+            // 주문과 결제는 지우지 않으므로 결제가 있으면 둘 다 있다.
+            val order = orderRepository.findForUpdateById(orderId)!!
+            val payment = paymentRepository.findById(paymentId).orElseThrow()
             val now = Instant.now(clock)
             // 잠금을 기다리는 사이 승인이 끝났거나, 같은 paymentKey로 다시 시도해 막 시작한 승인이면 건드리지 않는다.
             if (payment.status != PaymentStatus.CONFIRMING || !payment.attemptedAt.isBefore(now.minus(properties.confirmingGrace))) {
@@ -143,8 +139,8 @@ class OrderExpiry(
     fun refundUnused(paymentId: UUID) {
         eachInOwnTransaction.executeWithoutResult {
             val orderId = paymentRepository.findOrderIdById(paymentId) ?: return@executeWithoutResult
-            orderRepository.findForUpdateById(orderId) ?: return@executeWithoutResult
-            val payment = paymentRepository.findById(paymentId).orElse(null) ?: return@executeWithoutResult
+            orderRepository.findForUpdateById(orderId)!!
+            val payment = paymentRepository.findById(paymentId).orElseThrow()
             if (payment.status != PaymentStatus.DONE || !payment.refundRequired) return@executeWithoutResult
             refund(payment)
         }

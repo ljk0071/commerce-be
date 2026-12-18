@@ -367,6 +367,38 @@ class OrderExpiryTest(
     }
 
     /** 재고 10개인 상품 하나를 주문한다. */
+    @Test
+    fun `없는 주문·결제이거나 정리할 일이 없는 주문·결제는 그대로 둔다`() {
+        val pending = place()
+        val paid = place()
+        val rejected = place()
+        assertThat(confirm(paid, "pay_${UUID.randomUUID()}")).hasStatus(HttpStatus.OK)
+        val rejectedKey = "fail_${UUID.randomUUID()}"
+        assertThat(confirm(rejected, rejectedKey)).hasStatus(HttpStatus.CONFLICT)
+        val donePayment = jdbc.queryForObject("select id from payments where order_id = ?", UUID::class.java, paid.orderId)!!
+        val rejectedPayment = jdbc.queryForObject("select id from payments where payment_key = ?", UUID::class.java, rejectedKey)!!
+        val justStarted = place()
+        val justStartedKey = "pay_${UUID.randomUUID()}"
+        confirming(justStarted, justStartedKey, minutesAgo = 0)
+        val justStartedPayment = jdbc.queryForObject("select id from payments where payment_key = ?", UUID::class.java, justStartedKey)!!
+        val requests = toss.requests.size
+
+        expiry.settle(justStartedPayment)
+        expiry.expire(UUID.randomUUID())
+        expiry.settle(UUID.randomUUID())
+        expiry.refundUnused(UUID.randomUUID())
+        expiry.expire(pending.orderId)
+        expiry.expire(paid.orderId)
+        expiry.settle(donePayment)
+        expiry.refundUnused(donePayment)
+        expiry.refundUnused(rejectedPayment)
+
+        assertThat(listOf(status(pending), status(paid), status(rejected))).containsExactly("PENDING_PAYMENT", "PAID", "PENDING_PAYMENT")
+        assertThat(paymentStatus(rejectedKey)).isEqualTo("REJECTED")
+        assertThat(paymentStatus(justStartedKey)).isEqualTo("CONFIRMING")
+        assertThat(toss.requests).hasSize(requests)
+    }
+
     private fun place(user: SignedIn = users.signUp()): Placed {
         val product = data.product(data.category(), stockQuantity = 10)
         assertThat(

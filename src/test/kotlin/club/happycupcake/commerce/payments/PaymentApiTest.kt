@@ -278,6 +278,91 @@ class PaymentApiTest(
         assertThat(toss.requestsFor(paymentKey)).hasSize(1)
     }
 
+    @Test
+    fun `상품 하나짜리 주문의 결제창 주문명은 그 상품명이다`() {
+        assertThat(checkout(place())).bodyJson().extractingPath("$.orderName").isEqualTo("울 코트")
+    }
+
+    @Test
+    fun `주문 생성에 쓴 Idempotency-Key를 결제 승인에 쓰거나 그 반대로 쓰면 422다`() {
+        val placed = place()
+        val product = data.product(data.category(), name = "니트", price = 20_000)
+        mvc.put().uri("/api/v1/cart/items/{id}", product.id).signedIn(placed.user).contentType(MediaType.APPLICATION_JSON).content("""{"quantity":1}""").exchange()
+        val orderKey = UUID.randomUUID()
+        val order =
+            mvc.post().uri("/api/v1/orders").signedIn(placed.user).header("Idempotency-Key", orderKey.toString())
+                .contentType(MediaType.APPLICATION_JSON).content(ADDRESS_BODY).exchange()
+        val paymentKey = UUID.randomUUID()
+        assertThat(confirm(placed, "pay_${UUID.randomUUID()}", paymentKey)).hasStatus(HttpStatus.OK)
+
+        val confirmWithOrderKey = confirm(placed, "pay_${UUID.randomUUID()}", orderKey)
+        val orderWithPaymentKey =
+            mvc.post().uri("/api/v1/orders").signedIn(placed.user).header("Idempotency-Key", paymentKey.toString())
+                .contentType(MediaType.APPLICATION_JSON).content(ADDRESS_BODY).exchange()
+
+        assertThat(order).hasStatus(HttpStatus.CREATED)
+        for (result in listOf(confirmWithOrderKey, orderWithPaymentKey)) {
+            assertThat(result).hasStatus(HttpStatus.UNPROCESSABLE_CONTENT)
+            assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("IDEMPOTENCY_KEY_REUSED")
+        }
+    }
+
+    @Test
+    fun `다른 주문에서 쓴 paymentKey로 결제하면 토스를 부르지 않고 422다`() {
+        val first = place()
+        val second = place()
+        val paymentKey = "fail_${UUID.randomUUID()}"
+        assertThat(confirm(first, paymentKey)).hasStatus(HttpStatus.CONFLICT)
+
+        val result = confirm(second, paymentKey)
+
+        assertThat(result).hasStatus(HttpStatus.UNPROCESSABLE_CONTENT)
+        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("PAYMENT_AMOUNT_MISMATCH")
+        assertThat(toss.requestsFor(paymentKey)).hasSize(1)
+    }
+
+    @Test
+    fun `토스 응답에 결제수단·승인 시각·영수증이 없으면 기타, 받은 시각, 영수증 없음으로 적는다`() {
+        val placed = place()
+
+        val result = confirm(placed, "bare_${UUID.randomUUID()}")
+
+        assertThat(result).hasStatus(HttpStatus.OK)
+        val json = assertThat(result).bodyJson()
+        json.extractingPath("$.payment.method").isEqualTo("기타")
+        json.extractingPath("$.payment.approvedAt").isNotNull()
+        assertThat(JsonPath.read<Any?>(result.response.contentAsString, "$.payment.receiptUrl")).isNull()
+    }
+
+    @Test
+    fun `결과를 모르던 승인이 취소할 때 승인으로 확인되면 환불하고, 토스가 결제수단을 주지 않았으면 기타로 적는다`() {
+        val placed = place()
+        val paymentKey = "bare_${UUID.randomUUID()}"
+        toss.outage(paymentKey)
+        assertThat(confirm(placed, paymentKey)).hasStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+        toss.recover(paymentKey)
+        toss.approved(paymentKey, placed.tossOrderId, placed.amount)
+
+        val cancelled = mvc.post().uri("/api/v1/orders/{id}/cancel", placed.orderId).signedIn(placed.user).exchange()
+
+        assertThat(cancelled).hasStatus(HttpStatus.OK)
+        assertThat(cancelled).bodyJson().extractingPath("$.status").isEqualTo("CANCELLED")
+        assertThat(jdbc.queryForMap("select status, method, receipt_url from payments where payment_key = ?", paymentKey))
+            .containsEntry("status", "CANCELLED").containsEntry("method", "기타").containsEntry("receipt_url", null)
+    }
+
+    @Test
+    fun `기한이 지났는데 승인 결과를 몰라 취소하지 못한 주문은 결제 기한이 지났다고 거절한다`() {
+        val placed = place()
+        assertThat(confirm(placed, "blackhole_${UUID.randomUUID()}")).hasStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+        jdbc.update("update orders set payment_due_at = now() - interval '1 second' where id = ?", placed.orderId)
+
+        val result = checkout(placed)
+
+        assertThat(result).hasStatus(HttpStatus.CONFLICT)
+        assertThat(result).bodyJson().extractingPath("$.detail").isEqualTo("결제 기한이 지난 주문은 결제할 수 없습니다.")
+    }
+
     private fun place(names: List<String> = listOf("울 코트")): Placed {
         val user = users.signUp()
         val category = data.category()
