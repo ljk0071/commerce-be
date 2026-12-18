@@ -6,7 +6,6 @@ plugins {
     id("io.spring.dependency-management") version "1.1.7"
     id("org.openapi.generator") version "7.27.0"
     id("com.epages.restdocs-api-spec") version "0.20.2"
-    jacoco
 }
 
 group = "club.happy-cupcake"
@@ -102,19 +101,6 @@ openApiGenerate {
 
 tasks.withType<Test> {
     useJUnitPlatform()
-    finalizedBy(tasks.jacocoTestReport)
-}
-
-// 테스트 커버리지: build/reports/jacoco/test/html/index.html. 0.8.16은 Java 25 클래스 파일을 읽는다.
-jacoco {
-    toolVersion = "0.8.16"
-}
-
-tasks.jacocoTestReport {
-    reports {
-        xml.required = true
-        html.required = true
-    }
 }
 
 // REST Docs 테스트가 남긴 스니펫(build/generated-snippets)으로 OpenAPI 문서를 만든다. 앱은 classpath:/docs/openapi3.yaml을 Scalar로 보여 준다.
