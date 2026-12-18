@@ -5,7 +5,9 @@ import club.happycupcake.commerce.auth.domain.UserRepository
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
+import kotlin.jvm.optionals.getOrNull
 import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.data.repository.findByIdOrNull
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Service
 import org.springframework.transaction.PlatformTransactionManager
@@ -56,6 +58,6 @@ class SocialAccounts(
             .params(profile.provider.value, profile.subject)
             .query(UUID::class.java)
             .optional()
-            .flatMap(userRepository::findById)
-            .orElse(null)
+            .getOrNull()
+            ?.let(userRepository::findByIdOrNull)
 }

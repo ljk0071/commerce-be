@@ -13,6 +13,7 @@ import club.happycupcake.commerce.common.UuidV7
 import club.happycupcake.commerce.common.controller.dto.response.Image
 import java.net.URI
 import java.util.UUID
+import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
@@ -38,7 +39,7 @@ class CartService(
      */
     fun setItem(userId: UUID, productId: UUID, quantity: Int): CartResponse {
         val cart = lock(userId)
-        val product = productRepository.findById(productId).orElseThrow { ProductNotFoundException() }
+        val product = productRepository.findByIdOrNull(productId) ?: throw ProductNotFoundException()
         if (quantity > product.maxPerOrder) throw OverMaxPerOrderException(product.maxPerOrder)
         if (quantity > product.stockQuantity) throw OutOfStockException(product.name, product.stockQuantity)
 

@@ -14,6 +14,7 @@ import java.time.Instant
 import java.util.UUID
 import org.slf4j.LoggerFactory
 import org.springframework.data.domain.PageRequest
+import org.springframework.data.repository.findByIdOrNull
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import org.springframework.transaction.PlatformTransactionManager
@@ -121,7 +122,7 @@ class OrderExpiry(
             val orderId = paymentRepository.findOrderIdById(paymentId) ?: return@executeWithoutResult
             // 주문과 결제는 지우지 않으므로 결제가 있으면 둘 다 있다.
             val order = orderRepository.findForUpdateById(orderId)!!
-            val payment = paymentRepository.findById(paymentId).orElseThrow()
+            val payment = paymentRepository.findByIdOrNull(paymentId)!!
             val now = Instant.now(clock)
             // 잠금을 기다리는 사이 승인이 끝났거나, 같은 paymentKey로 다시 시도해 막 시작한 승인이면 건드리지 않는다.
             if (payment.status != PaymentStatus.CONFIRMING || !payment.attemptedAt.isBefore(now.minus(properties.confirmingGrace))) {
@@ -140,7 +141,7 @@ class OrderExpiry(
         eachInOwnTransaction.executeWithoutResult {
             val orderId = paymentRepository.findOrderIdById(paymentId) ?: return@executeWithoutResult
             orderRepository.findForUpdateById(orderId)!!
-            val payment = paymentRepository.findById(paymentId).orElseThrow()
+            val payment = paymentRepository.findByIdOrNull(paymentId)!!
             if (payment.status != PaymentStatus.DONE || !payment.refundRequired) return@executeWithoutResult
             refund(payment)
         }

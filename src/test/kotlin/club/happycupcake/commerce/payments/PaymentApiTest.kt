@@ -3,6 +3,7 @@ package club.happycupcake.commerce.payments
 import club.happycupcake.commerce.TestcontainersConfiguration
 import club.happycupcake.commerce.catalog.CatalogTestData
 import club.happycupcake.commerce.orders.controller.dto.request.ConfirmPaymentRequest
+import club.happycupcake.commerce.orders.service.OrderNotFoundException
 import club.happycupcake.commerce.payments.service.PaymentService
 import club.happycupcake.commerce.payments.toss.TossPayments
 import club.happycupcake.commerce.support.FakeTossConfiguration
@@ -16,6 +17,7 @@ import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatExceptionOfType
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -62,6 +64,14 @@ class PaymentApiTest(
         assertThat(UUID.fromString(customerKey)).isNotNull()
         assertThat(JsonPath.read<String>(again.response.contentAsString, "$.customerKey")).isEqualTo(customerKey)
         assertThat(body).doesNotContain(FakeTossServer.SECRET_KEY)
+    }
+
+    @Test
+    fun `주문한 뒤 탈퇴한 사용자의 주문은 결제창을 열 수 없다`() {
+        val placed = place()
+        jdbc.update("update users set deleted_at = now() where id = ?", placed.user.userId)
+
+        assertThatExceptionOfType(OrderNotFoundException::class.java).isThrownBy { paymentService.startCheckout(placed.user.userId, placed.orderId) }
     }
 
     @Test

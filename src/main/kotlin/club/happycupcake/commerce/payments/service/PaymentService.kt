@@ -23,6 +23,7 @@ import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 import org.slf4j.LoggerFactory
+import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
@@ -51,7 +52,7 @@ class PaymentService(
     fun startCheckout(userId: UUID, orderId: UUID): PaymentCheckoutResponse {
         val order = orderRepository.findByIdAndUserId(orderId, userId) ?: throw OrderNotFoundException()
         requirePayable(order, Instant.now(clock))
-        val user = userRepository.findById(userId).orElseThrow { OrderNotFoundException() }
+        val user = userRepository.findByIdOrNull(userId) ?: throw OrderNotFoundException()
         return PaymentCheckoutResponse(
             clientKey = tossProperties.clientKey,
             customerKey = user.customerKey.toString(),
@@ -98,7 +99,7 @@ class PaymentService(
                     throw PaymentRejectedException(paid.status, "지원하지 않는 결제수단입니다. 다른 결제수단으로 다시 결제해 주세요.")
                 }
                 val now = Instant.now(clock)
-                paymentRepository.findById(paymentId).orElseThrow().approve(
+                paymentRepository.findByIdOrNull(paymentId)!!.approve(
                     method = paid.method ?: "기타",
                     approvedAt = if (paid.approvedAt != null) paid.approvedAt.toInstant() else now,
                     receiptUrl = paid.receipt?.url,
