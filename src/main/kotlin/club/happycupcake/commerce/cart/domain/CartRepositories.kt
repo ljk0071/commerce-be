@@ -14,14 +14,6 @@ interface CartRepository : JpaRepository<Cart, UUID> {
     /** `SELECT ... FOR UPDATE`. 같은 사용자의 장바구니 변경과 주문 생성이 차례로 처리된다. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     fun findForUpdateByUserId(userId: UUID): Cart?
-
-    /** 장바구니 행이 없으면 [id]로 만든다. 이미 있으면 [id]는 버린다. 두 요청이 동시에 처음 만들어도 유일 제약에 걸리지 않는다. */
-    @Modifying
-    @Query(
-        value = "insert into carts (id, user_id, created_at, updated_at) values (:id, :userId, now(), now()) on conflict (user_id) do nothing",
-        nativeQuery = true,
-    )
-    fun createIfAbsent(id: UUID, userId: UUID)
 }
 
 interface CartItemRepository : JpaRepository<CartItem, UUID> {

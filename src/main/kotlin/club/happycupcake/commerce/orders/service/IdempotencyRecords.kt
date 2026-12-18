@@ -1,5 +1,6 @@
 package club.happycupcake.commerce.orders.service
 
+import club.happycupcake.commerce.common.InsertIfAbsent
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.UUID
@@ -15,7 +16,7 @@ enum class IdempotentOperation { CREATE_ORDER, CONFIRM_PAYMENT }
  * 그 트랜잭션이 롤백하면 넣은 키 행도 사라져, 같은 키로 다시 보낸 요청을 처음부터 처리한다.
  */
 @Component
-class IdempotencyRecords(private val jdbc: JdbcClient, private val jsonMapper: JsonMapper) {
+class IdempotencyRecords(private val jdbc: JdbcClient, private val jsonMapper: JsonMapper, private val insertIfAbsent: InsertIfAbsent) {
 
     /** 이미 처리한 요청. [orderId]는 그 요청이 만들거나 바꾼 주문이다. */
     data class Previous(val operation: IdempotentOperation, val requestHash: String, val orderId: UUID?)
@@ -24,20 +25,22 @@ class IdempotencyRecords(private val jdbc: JdbcClient, private val jsonMapper: J
      * 키를 차지한다. 차지했으면 null이고, 이미 있던 키면 그 기록이다. 같은 키의 다른 트랜잭션이 진행 중이면 그 트랜잭션이 끝날 때까지 기다린다.
      */
     fun claim(userId: UUID, key: UUID, operation: IdempotentOperation, requestHash: String): Previous? {
-        val inserted =
-            jdbc.sql(
-                """
-                insert into idempotency_record (user_id, idempotency_key, operation, request_hash)
-                values (:userId, :key, :operation, :requestHash)
-                on conflict (user_id, idempotency_key) do nothing
-                """.trimIndent(),
-            )
-                .param("userId", userId)
-                .param("key", key)
-                .param("operation", operation.name)
-                .param("requestHash", requestHash)
-                .update()
-        if (inserted == 1) return null
+        val claimed =
+            insertIfAbsent {
+                jdbc.sql(
+                    """
+                    insert into idempotency_record (user_id, idempotency_key, operation, request_hash)
+                    values (:userId, :key, :operation, :requestHash)
+                    """.trimIndent(),
+                )
+                    .param("userId", userId)
+                    .param("key", key)
+                    .param("operation", operation.name)
+                    .param("requestHash", requestHash)
+                    .update()
+            }
+        if (claimed) return null
+        // 격리 수준이 READ COMMITTED라(application.yaml) 방금 커밋된 상대의 행이 보인다.
         return jdbc.sql("select operation, request_hash, order_id from idempotency_record where user_id = :userId and idempotency_key = :key")
             .param("userId", userId)
             .param("key", key)
