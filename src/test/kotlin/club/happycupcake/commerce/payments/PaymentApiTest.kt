@@ -12,6 +12,7 @@ import club.happycupcake.commerce.support.SignedIn
 import club.happycupcake.commerce.support.TestUsers
 import club.happycupcake.commerce.support.signedIn
 import com.jayway.jsonpath.JsonPath
+import java.time.OffsetDateTime
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.Callable
@@ -63,6 +64,8 @@ class PaymentApiTest(
         val customerKey = JsonPath.read<String>(body, "$.customerKey")
         assertThat(UUID.fromString(customerKey)).isNotNull()
         assertThat(JsonPath.read<String>(again.response.contentAsString, "$.customerKey")).isEqualTo(customerKey)
+        val dueAt = jdbc.queryForObject("select payment_due_at from orders where id = ?", java.sql.Timestamp::class.java, placed.orderId)!!.toInstant()
+        assertThat(OffsetDateTime.parse(JsonPath.read(body, "$.paymentDueAt")).toInstant()).isEqualTo(dueAt)
         assertThat(body).doesNotContain(FakeTossServer.SECRET_KEY)
     }
 

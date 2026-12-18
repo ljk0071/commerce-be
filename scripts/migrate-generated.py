@@ -13,7 +13,7 @@ domain_map = {
     "CartResponse":"cart","CartItemResponse":"cart","SetCartItemRequest":"cart",
     "OrderResponse":"orders","OrderSummaryResponse":"orders","OrderLineResponse":"orders",
     "CreateOrderRequest":"orders","ConfirmPaymentRequest":"orders",
-    "PaymentCheckoutResponse":"orders","PaymentSummaryResponse":"orders","ShippingAddress":"orders",
+    "PaymentCheckoutResponse":"orders","PaymentSummaryResponse":"orders","ShippingAddress":"orders","ExpectedCartItem":"orders",
     "OrderStatus":"orders",
     "Money":"common","Image":"common","Problem":"common",
     "FieldError":"common","ErrorCode":"common",

@@ -62,6 +62,7 @@ class PaymentApiDocsTest(
                     *moneyFields("amount", "결제 금액. 주문의 total. 위젯에 그대로 넘기고 바꾸지 않는다"),
                     fieldWithPath("customerName").type(JsonFieldType.STRING).description("사용자 이름"),
                     fieldWithPath("customerEmail").type(JsonFieldType.STRING).description("사용자 이메일. 토스가 결제 내역 메일을 보낸다"),
+                    fieldWithPath("paymentDueAt").type(JsonFieldType.STRING).description("결제 기한. 지나면 결제할 수 없다"),
                 ),
             ),
         )

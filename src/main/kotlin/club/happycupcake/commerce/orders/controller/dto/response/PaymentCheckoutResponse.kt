@@ -18,6 +18,7 @@ import jakarta.validation.constraints.Size
  * @param amount
  * @param customerName
  * @param customerEmail
+ * @param paymentDueAt 결제 기한. 주문의 paymentDueAt과 같다. 지나면 결제할 수 없다
  */
 data class PaymentCheckoutResponse(
     @param:JsonProperty("clientKey", required = true)
@@ -46,4 +47,7 @@ data class PaymentCheckoutResponse(
     @param:JsonProperty("customerEmail", required = true)
     @get:JsonProperty("customerEmail", required = true)
     val customerEmail: String,
+    @param:JsonProperty("paymentDueAt", required = true)
+    @get:JsonProperty("paymentDueAt", required = true)
+    val paymentDueAt: java.time.OffsetDateTime,
 )

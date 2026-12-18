@@ -79,7 +79,8 @@ class OrderResponses(private val properties: OrderProperties, private val paymen
             receiptUrl = payment.receiptUrl?.let(URI::create),
         )
 
-    private fun time(instant: Instant): OffsetDateTime = instant.atZone(properties.timeZone).toOffsetDateTime()
+    /** 응답의 시각. 주문 시간대(`commerce.orders.time-zone`)의 오프셋으로 쓴다. */
+    fun time(instant: Instant): OffsetDateTime = instant.atZone(properties.timeZone).toOffsetDateTime()
 
     private fun image(image: ProductImage) = Image(url = URI.create(image.url), alt = image.alt, width = image.width, height = image.height)
 }

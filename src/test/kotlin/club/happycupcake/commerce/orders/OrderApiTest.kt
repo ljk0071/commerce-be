@@ -275,6 +275,33 @@ class OrderApiTest(
     }
 
     /** 각 작업을 동시에 실행한다. 성공은 null, 실패는 그 예외다. */
+    @Test
+    fun `주문서에서 확인한 장바구니와 지금 장바구니가 같을 때만 주문한다`() {
+        val user = users.signUp()
+        val category = data.category()
+        val coat = data.product(category, name = "울 코트", price = 30_000, stockQuantity = 10)
+        val shirt = data.product(category, name = "셔츠", price = 9_000, stockQuantity = 10)
+        putInCart(user, coat, 1)
+        putInCart(user, shirt, 2)
+        fun withExpected(vararg items: Pair<Product, Int>): String =
+            ADDRESS_BODY.dropLast(1) + ""","expectedItems":[""" +
+                items.joinToString(",") { (product, quantity) -> """{"productId":"${product.id}","quantity":$quantity}""" } + "]}"
+
+        // 다른 탭에서 수량을 바꿨거나, 항목을 더했거나 뺐다
+        for (changed in listOf(withExpected(coat to 1, shirt to 1), withExpected(coat to 1), withExpected(coat to 1, shirt to 2, coat to 1))) {
+            val result = order(user, body = changed)
+
+            assertThat(result).hasStatus(HttpStatus.CONFLICT)
+            assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("CART_CHANGED")
+        }
+        assertThat(orderCount(user)).isZero()
+        assertThat(stock(coat)).isEqualTo(10)
+        assertThat(JsonPath.read<List<Any>>(cart(user).response.contentAsString, "$.items")).hasSize(2)
+
+        // 순서는 보지 않는다
+        assertThat(order(user, body = withExpected(shirt to 2, coat to 1))).hasStatus(HttpStatus.CREATED)
+    }
+
     private fun concurrently(tasks: List<() -> Any>): List<ErrorResponseException?> {
         val pool = Executors.newFixedThreadPool(tasks.size)
         try {

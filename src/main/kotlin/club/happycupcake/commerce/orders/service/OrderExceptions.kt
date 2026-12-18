@@ -10,6 +10,14 @@ import org.springframework.web.ErrorResponseException
 class CartEmptyException :
     ErrorResponseException(HttpStatus.CONFLICT, ProblemDetails.of(HttpStatus.CONFLICT, ErrorCode.CART_EMPTY, "장바구니가 비어 있습니다."), null)
 
+/** 409 CART_CHANGED. 주문서에서 확인한 장바구니(expectedItems)가 지금 장바구니와 다르다. */
+class CartChangedException :
+    ErrorResponseException(
+        HttpStatus.CONFLICT,
+        ProblemDetails.of(HttpStatus.CONFLICT, ErrorCode.CART_CHANGED, "주문서를 연 뒤 장바구니가 바뀌었습니다. 바뀐 내용을 확인하고 다시 주문해 주세요."),
+        null,
+    )
+
 /** 422 IDEMPOTENCY_KEY_REUSED. 같은 Idempotency-Key를 다른 요청에 썼다. */
 class IdempotencyKeyReusedException :
     ErrorResponseException(

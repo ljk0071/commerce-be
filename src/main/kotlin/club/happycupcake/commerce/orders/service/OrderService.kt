@@ -73,6 +73,11 @@ class OrderService(
         val cart = cartService.lock(userId)
         val items = cartItemRepository.findAllByCartIdOrderByIdAsc(cart.id)
         if (items.isEmpty()) throw CartEmptyException()
+        // 주문서를 연 뒤 다른 탭이나 기기에서 장바구니를 바꿨으면, 사용자가 확인하지 않은 내용으로 주문하지 않는다.
+        val expected = request.expectedItems
+        if (expected != null && (expected.size != items.size || expected.associate { it.productId to it.quantity } != items.associate { it.productId to it.quantity })) {
+            throw CartChangedException()
+        }
 
         val products = productRepository.findAllById(items.map { it.productId }).associateBy { it.id }
         for (item in items.sortedBy { it.productId }) {

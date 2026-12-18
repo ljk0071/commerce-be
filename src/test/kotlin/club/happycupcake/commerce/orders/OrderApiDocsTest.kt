@@ -197,6 +197,10 @@ class OrderApiDocsTest(
                 fieldWithPath("shippingAddress.address1").type(JsonFieldType.STRING).description("주소. 1~100자"),
                 fieldWithPath("shippingAddress.address2").type(JsonFieldType.STRING).description("상세 주소. 100자까지").optional(),
                 fieldWithPath("shippingAddress.memo").type(JsonFieldType.STRING).description("배송 메모. 100자까지").optional(),
+                fieldWithPath("expectedItems").type(JsonFieldType.ARRAY)
+                    .description("주문서에서 확인한 장바구니. 보내면 지금 장바구니와 상품, 수량이 같아야 하고 다르면 409 `CART_CHANGED`다").optional(),
+                fieldWithPath("expectedItems[].productId").type(JsonFieldType.STRING).description("상품 id").optional(),
+                fieldWithPath("expectedItems[].quantity").type(JsonFieldType.NUMBER).description("확인한 수량").optional(),
             )
             .responseSchema(schema(responseSchema))
             .responseFields(*responseFields)
