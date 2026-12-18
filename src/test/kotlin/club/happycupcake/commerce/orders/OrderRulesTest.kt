@@ -5,8 +5,14 @@ import club.happycupcake.commerce.orders.domain.Order
 import club.happycupcake.commerce.orders.domain.OrderAddress
 import club.happycupcake.commerce.orders.domain.OrderLine
 import club.happycupcake.commerce.orders.domain.OrderStatus
+import io.kotest.property.Arb
+import io.kotest.property.arbitrary.int
+import io.kotest.property.arbitrary.list
+import io.kotest.property.arbitrary.long
+import io.kotest.property.checkAll
 import java.time.Instant
 import java.util.UUID
+import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import org.assertj.core.api.Assertions.assertThatIllegalStateException
@@ -42,5 +48,19 @@ class OrderRulesTest {
         assertThat(order.status).isEqualTo(OrderStatus.CANCELLED)
         assertThatIllegalStateException().isThrownBy { order.markPaid(Instant.parse("2026-12-18T00:20:00Z")) }
         assertThatIllegalStateException().isThrownBy { order.cancel(Instant.parse("2026-12-18T00:20:00Z")) }
+    }
+
+    @Test
+    fun `합계는 항목 금액의 합과 배송비를 더한 값이다`() {
+        runBlocking {
+            checkAll(Arb.list(Arb.long(0L..5_000_000L), 1..20), Arb.int(1..99), Arb.long(0L..10_000L)) { prices, quantity, shippingFee ->
+                val lines = prices.map { OrderLine(UUID.randomUUID(), "상품", line.thumbnail, it, quantity) }
+
+                val order = order(lines, shippingFee)
+
+                assertThat(order.subtotal).isEqualTo(prices.sum() * quantity)
+                assertThat(order.total).isEqualTo(order.subtotal + shippingFee)
+            }
+        }
     }
 }

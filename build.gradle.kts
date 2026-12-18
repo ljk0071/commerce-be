@@ -61,6 +61,8 @@ dependencies {
     testImplementation("com.epages:restdocs-api-spec-mockmvc:0.20.2")
     testImplementation("org.testcontainers:testcontainers-postgresql")
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit5")
+    // 속성 기반 테스트. Kotest 실행기 없이 JUnit 테스트 안에서 checkAll로 쓴다.
+    testImplementation("io.kotest:kotest-property:6.3.0")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
