@@ -11,7 +11,22 @@ plugins {
 
 group = "club.happy-cupcake"
 
-version = "0.0.1-SNAPSHOT"
+// 버전은 git 태그에서 계산한다: 마지막 v태그 + 그 뒤 커밋 수(예: v1.0.0 뒤 3커밋이면 1.0.3). 릴리스는 scripts/release.sh.
+val gitDescribe =
+    providers
+        .exec {
+            commandLine("git", "describe", "--tags", "--long", "--match", "v[0-9]*")
+        }
+        .standardOutput
+        .asText
+        .map { it.trim() }
+
+val (major, minor, patch, height) =
+    Regex("""v(\d+)\.(\d+)\.(\d+)-(\d+)-g\p{XDigit}+""")
+        .matchEntire(gitDescribe.get())!!
+        .destructured
+
+version = "$major.$minor.${patch.toInt() + height.toInt()}"
 
 description = "commerce-be"
 

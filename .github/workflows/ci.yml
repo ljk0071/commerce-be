@@ -27,6 +27,8 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
+          # 버전을 git 태그(git describe)로 계산하므로 태그와 전체 이력이 필요하다.
+          fetch-depth: 0
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
