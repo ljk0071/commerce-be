@@ -179,6 +179,20 @@ class AuthApiTest(
     }
 
     @Test
+    fun `이미 끝난 세션이나 세션 없이 로그아웃해도 204이고 SESSION 쿠키를 지운다`() {
+        // 세션이 Redis에서 만료돼도 브라우저에는 SESSION 쿠키가 남는다. 지우지 않으면 화면은 계속 로그인 상태로 보인다.
+        val expired = Cookie("SESSION", Base64.getEncoder().encodeToString(UUID.randomUUID().toString().toByteArray()))
+
+        for (session in listOf(expired, null)) {
+            val logout = post("/api/v1/auth/logout", "", xsrfToken(), session)
+
+            assertThat(logout).hasStatus(HttpStatus.NO_CONTENT)
+            assertThat(logout.lastCookie("SESSION").maxAge).isZero()
+            assertThat(logout.lastCookie("XSRF-TOKEN").maxAge).isZero()
+        }
+    }
+
+    @Test
     fun `다른 곳에서 비밀번호를 바꾸면 기존 세션은 401이 되고 Redis에서도 지워진다`() {
         val email = newEmail()
         val member = saveMember(email, "password123")

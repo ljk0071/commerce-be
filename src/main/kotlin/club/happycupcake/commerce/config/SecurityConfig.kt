@@ -57,7 +57,7 @@ import org.springframework.security.web.servlet.util.matcher.PathPatternRequestM
  * - 로그인: [club.happycupcake.commerce.auth.security.LoginSession]이 [sessionAuthenticationStrategy]로 세션 id와 CSRF 토큰을 바꾸고
  *   [securityContextRepository]로 세션에 저장한다.
  * - 세션에서 꺼낸 인증은 [ActiveUserSecurityContextRepository]가 회원 상태와 대조한다. 탈퇴했거나 비밀번호가 바뀐 세션은 끝난다.
- * - 로그아웃: `POST /api/{version}/auth/logout`. 세션을 무효화하고 CSRF 토큰 쿠키를 지운 뒤 204로 답한다.
+ * - 로그아웃: `POST /api/{version}/auth/logout`. 세션을 무효화하고 SESSION·CSRF 토큰 쿠키를 지운 뒤 204로 답한다. 세션이 이미 끝났어도 같다.
  * - 소셜 로그인: `oauth2Login`. 콜백은 1회용 코드만 발급하고, 세션은 `POST /api/{version}/auth/oauth/token`이 만든다([club.happycupcake.commerce.auth.oauth]).
  * - 인증 실패는 401, CSRF 실패는 403 `application/problem+json`으로 응답한다. `oauth2Login`이 만드는 로그인 페이지 진입점 대신 401을 쓴다.
  */
@@ -126,6 +126,8 @@ class SecurityConfig {
             logout {
                 logoutRequestMatcher = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/*/auth/logout")
                 logoutSuccessHandler = HttpStatusReturningLogoutSuccessHandler(HttpStatus.NO_CONTENT)
+                // Spring Session은 살아 있는 세션을 무효화할 때만 SESSION 쿠키를 지운다. 이미 만료된 세션으로 로그아웃해도 지운다(계약: 멱등).
+                deleteCookies("SESSION")
             }
             requestCache { requestCache = NullRequestCache() }
             sessionManagement { sessionCreationPolicy = SessionCreationPolicy.IF_REQUIRED }
