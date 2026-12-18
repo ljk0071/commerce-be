@@ -133,6 +133,9 @@ class SecurityConfig {
 
             authorizeHttpRequests {
                 authorize("/error", permitAll)
+                // Health shows only UP or DOWN (no details), for the deploy script and probes.
+                authorize(HttpMethod.GET, "/actuator/health", permitAll)
+                authorize(HttpMethod.GET, "/actuator/health/**", permitAll)
                 authorize(HttpMethod.GET, "/docs", permitAll)
                 authorize(HttpMethod.GET, "/docs/**", permitAll)
                 authorize(HttpMethod.POST, "/api/*/auth/signup", permitAll)
