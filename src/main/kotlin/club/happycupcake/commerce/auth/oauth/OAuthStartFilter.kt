@@ -34,7 +34,7 @@ class OAuthStartFilter(
             filterChain.doFilter(request, response)
             return
         }
-        val provider = match.variables["provider"].orEmpty()
+        val provider = match.variables.getValue("provider")
         val binding = request.getParameter(BindingAuthorizationRequestResolver.BINDING)
         val error =
             when {

@@ -28,9 +28,11 @@ import tools.jackson.databind.json.JsonMapper
  * | `blackhole_`  | 500                                             | 500                       |
  * | `norefund_`   | 200, `DONE`. 취소는 403 `NOT_CANCELABLE_PAYMENT`  | 그 결제                   |
  * | `precanceled_`| 200, `DONE`. 취소는 400 `ALREADY_CANCELED_PAYMENT` | 그 결제                  |
+ * | `bare_`       | 200, `DONE`. 결제수단, 승인 시각, 영수증이 없다     | 그 결제                   |
+ * | `garbled_`    | 400, JSON이 아닌 본문                            | 403, JSON이 아닌 본문     |
  * | 그 밖         | 200, `DONE`, 카드                                | 그 결제                   |
  *
- * 접두사와 따로 [outage], [busyCancels], [onLookUp]으로 paymentKey 하나의 응답을 바꿀 수 있다.
+ * 접두사와 따로 [outage], [busyConfirms], [busyCancels], [onLookUp], [onCancel]으로 paymentKey 하나의 응답을 바꿀 수 있다.
  */
 class FakeTossServer : DisposableBean {
 
@@ -40,8 +42,10 @@ class FakeTossServer : DisposableBean {
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val payments = ConcurrentHashMap<String, Map<String, Any?>>()
     private val outages = ConcurrentHashMap<String, Boolean>()
+    private val busyConfirms = ConcurrentHashMap<String, AtomicInteger>()
     private val busyCancels = ConcurrentHashMap<String, AtomicInteger>()
     private val lookUpHooks = ConcurrentHashMap<String, () -> Unit>()
+    private val cancelHooks = ConcurrentHashMap<String, () -> Unit>()
 
     /** 받은 요청. 테스트마다 다른 paymentKey를 쓰므로 [requestsFor]로 걸러 본다. */
     val requests: MutableList<Recorded> = CopyOnWriteArrayList()
@@ -55,18 +59,9 @@ class FakeTossServer : DisposableBean {
         server.start()
     }
 
-    /** 토스 쪽에 이미 승인된 결제를 둔다. 응답을 받지 못한 승인을 흉내 낼 때 쓴다. */
-    fun approved(paymentKey: String, orderId: String, amount: Long) {
-        payments[paymentKey] =
-            mapOf(
-                "paymentKey" to paymentKey,
-                "orderId" to orderId,
-                "status" to "DONE",
-                "totalAmount" to amount,
-                "method" to "간편결제",
-                "approvedAt" to OffsetDateTime.now(ZoneOffset.ofHours(9)).withNano(0).toString(),
-                "receipt" to mapOf("url" to "https://dashboard.tosspayments.com/receipt/redirection?transactionId=$paymentKey"),
-            )
+    /** 토스 쪽에 이미 승인된 결제를 둔다. 응답을 받지 못한 승인을 흉내 낼 때 쓴다. [status]로 승인되지 않은 결제도 둘 수 있다. */
+    fun approved(paymentKey: String, orderId: String, amount: Long, status: String = "DONE") {
+        payments[paymentKey] = payment(paymentKey, orderId, amount, status, "간편결제")
     }
 
     /** [recover]까지 그 결제의 요청에 500으로 답한다. [cancelOnly]면 취소만 500이다. */
@@ -78,6 +73,11 @@ class FakeTossServer : DisposableBean {
         outages.remove(paymentKey)
     }
 
+    /** 그 결제의 승인 요청 [times]번에 409 `IDEMPOTENT_REQUEST_PROCESSING`으로 답한다. 같은 키의 첫 요청이 아직 처리 중인 경우다. */
+    fun busyConfirms(paymentKey: String, times: Int) {
+        busyConfirms[paymentKey] = AtomicInteger(times)
+    }
+
     /** 그 결제의 취소 요청 [times]번에 409 `IDEMPOTENT_REQUEST_PROCESSING`으로 답한다. 같은 키의 첫 요청이 아직 처리 중인 경우다. */
     fun busyCancels(paymentKey: String, times: Int) {
         busyCancels[paymentKey] = AtomicInteger(times)
@@ -86,6 +86,11 @@ class FakeTossServer : DisposableBean {
     /** 그 결제를 조회하면 응답하기 전에 [hook]을 부른다. 조회하는 동안의 서버 상태를 볼 때 쓴다. */
     fun onLookUp(paymentKey: String, hook: () -> Unit) {
         lookUpHooks[paymentKey] = hook
+    }
+
+    /** 그 결제를 취소하면 응답하기 전에 [hook]을 부른다. */
+    fun onCancel(paymentKey: String, hook: () -> Unit) {
+        cancelHooks[paymentKey] = hook
     }
 
     fun requestsFor(paymentKey: String): List<Recorded> = requests.filter { paymentKey in it.path || it.body["paymentKey"] == paymentKey }
@@ -99,7 +104,8 @@ class FakeTossServer : DisposableBean {
         outages[paymentKey]?.let { cancelOnly ->
             if (!cancelOnly || cancelling) return respond(exchange, 500, mapOf("code" to "FAILED_INTERNAL_SYSTEM_PROCESSING", "message" to "내부 시스템 처리 작업이 실패했습니다."))
         }
-        if (cancelling && (busyCancels[paymentKey]?.getAndDecrement() ?: 0) > 0) {
+        val busy = if (cancelling) busyCancels[paymentKey] else busyConfirms[paymentKey].takeIf { path == "/v1/payments/confirm" }
+        if ((busy?.getAndDecrement() ?: 0) > 0) {
             return respond(exchange, 409, mapOf("code" to "IDEMPOTENT_REQUEST_PROCESSING", "message" to "이전 요청을 처리중 입니다."))
         }
         when {
@@ -115,19 +121,18 @@ class FakeTossServer : DisposableBean {
         when {
             paymentKey.startsWith("fail_") ->
                 respond(exchange, 400, mapOf("code" to "REJECT_CARD_PAYMENT", "message" to "한도초과 혹은 잔액부족으로 결제에 실패했습니다."))
+            paymentKey.startsWith("garbled_") -> respondText(exchange, 400, "<html>Bad Request</html>")
             paymentKey.startsWith("down_") || paymentKey.startsWith("blackhole_") ->
                 respond(exchange, 500, mapOf("code" to "FAILED_INTERNAL_SYSTEM_PROCESSING", "message" to "내부 시스템 처리 작업이 실패했습니다."))
             else -> {
                 val waiting = paymentKey.startsWith("vbank_")
                 val payment =
-                    mapOf(
-                        "paymentKey" to paymentKey,
-                        "orderId" to body["orderId"],
-                        "status" to if (waiting) "WAITING_FOR_DEPOSIT" else "DONE",
-                        "totalAmount" to body["amount"],
-                        "method" to if (waiting) "가상계좌" else "카드",
-                        "approvedAt" to OffsetDateTime.now(ZoneOffset.ofHours(9)).withNano(0).toString(),
-                        "receipt" to mapOf("url" to "https://dashboard.tosspayments.com/receipt/redirection?transactionId=$paymentKey"),
+                    payment(
+                        paymentKey,
+                        body["orderId"] as String,
+                        (body["amount"] as Number).toLong(),
+                        if (waiting) "WAITING_FOR_DEPOSIT" else "DONE",
+                        if (waiting) "가상계좌" else "카드",
                     )
                 payments[paymentKey] = payment
                 if (paymentKey.startsWith("slow_")) Thread.sleep(SLOW_MILLIS)
@@ -140,6 +145,7 @@ class FakeTossServer : DisposableBean {
         lookUpHooks[paymentKey]?.invoke()
         val payment = payments[paymentKey]
         when {
+            paymentKey.startsWith("garbled_") -> respondText(exchange, 403, "<html>Forbidden</html>")
             paymentKey.startsWith("blackhole_") -> respond(exchange, 500, mapOf("code" to "FAILED_INTERNAL_SYSTEM_PROCESSING", "message" to "내부 시스템 처리 작업이 실패했습니다."))
             payment == null -> respond(exchange, 404, mapOf("code" to "NOT_FOUND_PAYMENT", "message" to "존재하지 않는 결제 정보 입니다."))
             else -> respond(exchange, 200, payment)
@@ -147,6 +153,7 @@ class FakeTossServer : DisposableBean {
     }
 
     private fun cancel(exchange: HttpExchange, paymentKey: String) {
+        cancelHooks[paymentKey]?.invoke()
         val payment = payments[paymentKey] ?: return respond(exchange, 404, mapOf("code" to "NOT_FOUND_PAYMENT", "message" to "존재하지 않는 결제 정보 입니다."))
         if (paymentKey.startsWith("norefund_")) {
             return respond(exchange, 403, mapOf("code" to "NOT_CANCELABLE_PAYMENT", "message" to "취소 할 수 없는 결제 입니다."))
@@ -159,9 +166,25 @@ class FakeTossServer : DisposableBean {
         respond(exchange, 200, cancelled)
     }
 
-    private fun respond(exchange: HttpExchange, status: Int, body: Any) {
-        val bytes = json.writeValueAsBytes(body)
-        exchange.responseHeaders.add("Content-Type", "application/json")
+    /** `bare_` 결제는 결제수단, 승인 시각, 영수증을 빼고 답한다. 토스 응답에서 이 필드는 빠질 수 있다. */
+    private fun payment(paymentKey: String, orderId: String, amount: Long, status: String, method: String): Map<String, Any?> =
+        mapOf("paymentKey" to paymentKey, "orderId" to orderId, "status" to status, "totalAmount" to amount) +
+            if (paymentKey.startsWith("bare_")) {
+                emptyMap()
+            } else {
+                mapOf(
+                    "method" to method,
+                    "approvedAt" to OffsetDateTime.now(ZoneOffset.ofHours(9)).withNano(0).toString(),
+                    "receipt" to mapOf("url" to "https://dashboard.tosspayments.com/receipt/redirection?transactionId=$paymentKey"),
+                )
+            }
+
+    private fun respond(exchange: HttpExchange, status: Int, body: Any) = respond(exchange, status, json.writeValueAsBytes(body), "application/json")
+
+    private fun respondText(exchange: HttpExchange, status: Int, body: String) = respond(exchange, status, body.toByteArray(), "text/html")
+
+    private fun respond(exchange: HttpExchange, status: Int, bytes: ByteArray, contentType: String) {
+        exchange.responseHeaders.add("Content-Type", contentType)
         runCatching {
             exchange.sendResponseHeaders(status, bytes.size.toLong())
             exchange.responseBody.write(bytes)

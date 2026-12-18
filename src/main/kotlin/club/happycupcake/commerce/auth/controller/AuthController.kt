@@ -93,5 +93,5 @@ class AuthController(
     private fun currentUser(principal: UserPrincipal): User =
         authService.findUser(principal.id) ?: throw ErrorResponseException(HttpStatus.UNAUTHORIZED, ProblemDetails.unauthorized(), null)
 
-    private fun User.toResponse() = UserResponse(id = requireNotNull(id), email = email, name = name)
+    private fun User.toResponse() = UserResponse(id = id, email = email, name = name)
 }

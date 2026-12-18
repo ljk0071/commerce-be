@@ -28,7 +28,7 @@ class AppleClientSecret(private val properties: OAuthLoginProperties, private va
 
     private class Issued(val clientId: String, val value: String, val expiresAt: Instant)
 
-    @Volatile private var issued: Issued? = null
+    private var issued: Issued? = null
 
     private val signer: ECDSASigner? by lazy {
         val apple = properties.apple
@@ -37,13 +37,12 @@ class AppleClientSecret(private val properties: OAuthLoginProperties, private va
         ECDSASigner(KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(der)) as ECPrivateKey)
     }
 
+    /** 로그인마다 한 번 불린다. 서명은 하루 한 번이라 잠금 하나로 충분하다. */
+    @Synchronized
     fun current(clientId: String): String {
         val now = Instant.now(clock)
         issued?.takeIf { it.clientId == clientId && it.expiresAt.minus(RENEW_BEFORE).isAfter(now) }?.let { return it.value }
-        synchronized(this) {
-            issued?.takeIf { it.clientId == clientId && it.expiresAt.minus(RENEW_BEFORE).isAfter(now) }?.let { return it.value }
-            return create(clientId, now).also { issued = it }.value
-        }
+        return create(clientId, now).also { issued = it }.value
     }
 
     private fun create(clientId: String, now: Instant): Issued {

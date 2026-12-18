@@ -67,11 +67,12 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
                 } else {
                     val parameter = result.methodParameter
                     val name =
-                        parameter.getParameterAnnotation(RequestParam::class.java)?.name?.takeIf { it.isNotEmpty() }
-                            ?: parameter.getParameterAnnotation(PathVariable::class.java)?.name?.takeIf { it.isNotEmpty() }
-                            ?: parameter.getParameterAnnotation(RequestHeader::class.java)?.name?.takeIf { it.isNotEmpty() }
-                            ?: parameter.parameterName
-                            ?: "unknown"
+                        listOfNotNull(
+                            parameter.getParameterAnnotation(RequestParam::class.java)?.name,
+                            parameter.getParameterAnnotation(PathVariable::class.java)?.name,
+                            parameter.getParameterAnnotation(RequestHeader::class.java)?.name,
+                            parameter.parameterName,
+                        ).firstOrNull { it.isNotEmpty() } ?: "unknown"
                     result.resolvableErrors.map { FieldError(name, it.defaultMessage ?: INVALID_VALUE) }
                 }
             }
@@ -85,7 +86,7 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         status: HttpStatusCode,
         request: WebRequest,
     ): ResponseEntity<Any>? {
-        val name = (ex as? MethodArgumentTypeMismatchException)?.name ?: ex.propertyName ?: "unknown"
+        val name = if (ex is MethodArgumentTypeMismatchException) ex.name else ex.propertyName ?: "unknown"
         val problem = ProblemDetails.validationFailed(listOf(FieldError(name, INVALID_VALUE)))
         return handleExceptionInternal(ex, problem, headers, status, request)
     }

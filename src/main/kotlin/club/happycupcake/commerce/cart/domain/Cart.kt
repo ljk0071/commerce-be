@@ -1,5 +1,6 @@
 package club.happycupcake.commerce.cart.domain
 
+import club.happycupcake.commerce.common.jpa.JpaFieldSetter
 import club.happycupcake.commerce.common.jpa.UnversionedEntity
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
@@ -26,10 +27,10 @@ class Cart(userId: UUID) : UnversionedEntity() {
     @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
     var createdAt: Instant? = null
-        protected set
+        @JpaFieldSetter protected set
 
     @LastModifiedDate
     @Column(name = "updated_at", nullable = false)
     var updatedAt: Instant? = null
-        protected set
+        @JpaFieldSetter protected set
 }

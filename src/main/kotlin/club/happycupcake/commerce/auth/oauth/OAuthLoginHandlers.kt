@@ -62,7 +62,7 @@ class OAuthLoginFailureHandler : AuthenticationFailureHandler {
     private val log = LoggerFactory.getLogger(javaClass)
 
     override fun onAuthenticationFailure(request: HttpServletRequest, response: HttpServletResponse, exception: AuthenticationException) {
-        val errorCode = (exception as? OAuth2AuthenticationException)?.error?.errorCode
+        val errorCode = (exception as? OAuth2AuthenticationException)?.let { it.error.errorCode }
         if (errorCode == OAuth2ErrorCodes.ACCESS_DENIED) {
             response.toFrontend(OAuthErrorCode.OAUTH_CANCELLED)
             return

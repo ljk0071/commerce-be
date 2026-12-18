@@ -39,7 +39,7 @@ class ProductController(private val catalogService: CatalogService) {
                 page = page,
                 size = size,
                 categorySlug = category,
-                keyword = q?.trim()?.takeIf { it.isNotEmpty() },
+                keyword = q?.let { it.trim().takeIf(String::isNotEmpty) },
                 sort = sort,
             ),
         )

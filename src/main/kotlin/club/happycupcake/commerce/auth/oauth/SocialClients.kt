@@ -55,7 +55,7 @@ class SocialTokenResponseClient(appleClientSecret: AppleClientSecret) : OAuth2Ac
             setRestClient(restClient)
             // client_secret_post라 본문에 client_id가 있다. 등록의 자리표시자 secret을 만든 JWT로 바꾼다.
             setParametersCustomizer { parameters ->
-                val clientId = requireNotNull(parameters.getFirst(OAuth2ParameterNames.CLIENT_ID))
+                val clientId = parameters.getFirst(OAuth2ParameterNames.CLIENT_ID)!!
                 parameters.set(OAuth2ParameterNames.CLIENT_SECRET, appleClientSecret.current(clientId))
             }
         }
@@ -77,12 +77,16 @@ class SocialUserService : OAuth2UserService<OAuth2UserRequest, OAuth2User> {
     private val delegate = DefaultOAuth2UserService().apply { setRestOperations(userInfoRestTemplate()) }
 
     override fun loadUser(userRequest: OAuth2UserRequest): OAuth2User {
-        val user = delegate.loadUser(userRequest)
+        val user =
+            try {
+                delegate.loadUser(userRequest)
+            } catch (e: IllegalArgumentException) {
+                // 이름 속성(네이버는 response)이 없으면 DefaultOAuth2User가 IllegalArgumentException을 던진다. 그대로 두면 500이다.
+                throw OAuth2AuthenticationException(OAuth2Error("invalid_user_info_response", "사용자 정보에 이름 속성이 없다", null), e)
+            }
         if (userRequest.clientRegistration.registrationId != OAuthProvider.naver.value) return user
         @Suppress("UNCHECKED_CAST")
-        val response =
-            user.getAttribute<Any>("response") as? Map<String, Any>
-                ?: throw OAuth2AuthenticationException(OAuth2Error("invalid_user_info_response", "네이버 사용자 정보에 response가 없다", null))
+        val response = user.getAttribute<Any>("response")!! as Map<String, Any>
         if (response["id"] == null) throw OAuth2AuthenticationException(OAuth2Error("invalid_user_info_response", "네이버 사용자 정보에 id가 없다", null))
         return DefaultOAuth2User(user.authorities, response, "id")
     }

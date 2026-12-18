@@ -65,7 +65,7 @@ class CartService(
     /** 사용자의 장바구니 행을 잠근다. 없으면 만든다. */
     fun lock(userId: UUID): Cart {
         cartRepository.createIfAbsent(UuidV7.generate(), userId)
-        return requireNotNull(cartRepository.findForUpdateByUserId(userId))
+        return cartRepository.findForUpdateByUserId(userId)!!
     }
 
     /** 판매를 마쳐 조회되지 않는 상품의 항목은 빼고 계산한다. */

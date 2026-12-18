@@ -1,26 +1,37 @@
 package club.happycupcake.commerce.config
 
 import club.happycupcake.commerce.TestcontainersConfiguration
+import club.happycupcake.commerce.auth.controller.AuthController
 import club.happycupcake.commerce.auth.domain.User
 import club.happycupcake.commerce.auth.domain.UserRepository
+import club.happycupcake.commerce.auth.security.ActiveUserSecurityContextRepository
+import club.happycupcake.commerce.auth.security.LoginSession
 import club.happycupcake.commerce.auth.security.UserPrincipal
+import club.happycupcake.commerce.auth.service.AuthService
 import jakarta.servlet.http.Cookie
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.context.annotation.Import
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.http.HttpStatus
+import org.springframework.mock.web.MockHttpServletRequest
+import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.core.context.SecurityContextImpl
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository
 import org.springframework.session.Session
 import org.springframework.session.SessionRepository
 import org.springframework.test.web.servlet.assertj.MockMvcTester
+import org.springframework.web.ErrorResponseException
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -28,6 +39,9 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester
 class SessionAuthenticationTest(
     @Autowired private val mvc: MockMvcTester,
     @Autowired private val userRepository: UserRepository,
+    @Autowired private val authController: AuthController,
+    @Autowired private val authService: AuthService,
+    @Autowired private val loginSession: LoginSession,
     @Autowired sessionRepository: SessionRepository<*>,
 ) {
 
@@ -80,5 +94,48 @@ class SessionAuthenticationTest(
         sessionRepository.save(session)
         // Spring Session은 쿠키 값에 세션 id를 base64로 넣는다.
         return Cookie("SESSION", Base64.getEncoder().encodeToString(session.id.toByteArray()))
+    }
+
+    @Test
+    fun `세션을 확인한 뒤 응답을 만들기 전에 탈퇴했으면 내 정보는 401이다`() {
+        val gone = UserPrincipal(id = UUID.randomUUID(), email = "gone@example.com", passwordChangedAt = null, passwordHash = null)
+
+        assertThatThrownBy { authController.me(gone) }
+            .isInstanceOfSatisfying(ErrorResponseException::class.java) { assertThat(it.statusCode).isEqualTo(HttpStatus.UNAUTHORIZED) }
+    }
+
+    @Test
+    fun `세션 없이 실린 탈퇴 회원의 인증은 빈 인증으로 바꾸고 새로 만든 것으로 본다`() {
+        val stored = RequestAttributeSecurityContextRepository()
+        val repository = ActiveUserSecurityContextRepository(stored, userRepository)
+        val request = MockHttpServletRequest()
+        val gone = UserPrincipal(id = UUID.randomUUID(), email = "gone@example.com", passwordChangedAt = null, passwordHash = null)
+        stored.saveContext(SecurityContextImpl(UsernamePasswordAuthenticationToken.authenticated(gone, null, gone.authorities)), request, MockHttpServletResponse())
+
+        val loaded = repository.loadDeferredContext(request)
+
+        assertThat(loaded.get().authentication).isNull()
+        assertThat(loaded.isGenerated).isTrue()
+        assertThat(request.getSession(false)).isNull()
+    }
+
+    @Test
+    fun `CSRF 토큰이 없는 요청에서도 로그인 세션을 만든다`() {
+        val principal = UserPrincipal(id = UUID.randomUUID(), email = "member@example.com", passwordChangedAt = null, passwordHash = null)
+        val request = MockHttpServletRequest()
+
+        try {
+            loginSession.start(UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.authorities), request, MockHttpServletResponse())
+        } finally {
+            SecurityContextHolder.clearContext()
+        }
+
+        assertThat(request.getSession(false)).isNotNull()
+    }
+
+    @Test
+    fun `가입할 때 이메일이 아닌 다른 제약을 어기면 EMAIL_TAKEN으로 바꾸지 않고 그대로 던진다`() {
+        assertThatThrownBy { authService.signup("long-name-${UUID.randomUUID()}@example.com", "password-1234", "가".repeat(31)) }
+            .isInstanceOf(DataIntegrityViolationException::class.java)
     }
 }

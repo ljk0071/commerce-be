@@ -27,12 +27,12 @@ class Revision {
     @RevisionNumber
     @Column(name = "id", nullable = false, updatable = false)
     var id: Long? = null
-        protected set
+        @JpaFieldSetter protected set
 
     @RevisionTimestamp
     @Column(name = "revised_at", nullable = false, updatable = false)
     var revisedAt: Instant? = null
-        protected set
+        @JpaFieldSetter protected set
 
     /** 변경한 사용자 id. 비로그인 요청이나 배치 작업이면 null */
     @Column(name = "actor_id", updatable = false)

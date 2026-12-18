@@ -45,7 +45,7 @@ class RedisAuthorizationRequestRepository(
         request: HttpServletRequest,
         response: HttpServletResponse,
     ) {
-        val state = requireNotNull(authorizationRequest.state)
+        val state = authorizationRequest.state!!
         redis.opsForValue().set(key(state), jsonMapper.writeValueAsString(authorizationRequest), ttl)
         response.addHeader(HttpHeaders.SET_COOKIE, cookie(request, state, ttl).toString())
     }
@@ -53,7 +53,7 @@ class RedisAuthorizationRequestRepository(
     override fun removeAuthorizationRequest(request: HttpServletRequest, response: HttpServletResponse): OAuth2AuthorizationRequest? {
         val state = stateOf(request) ?: return null
         response.addHeader(HttpHeaders.SET_COOKIE, cookie(request, "", Duration.ZERO).toString())
-        val removed = redis.opsForValue().getAndDelete(key(state))?.let(::read) ?: return null
+        val removed = read(redis.opsForValue().getAndDelete(key(state)) ?: return null)
         request.setAttribute(ATTRIBUTE, removed)
         return removed
     }
