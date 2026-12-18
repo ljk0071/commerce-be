@@ -69,8 +69,20 @@ jobs:
       - name: Publish the jar as the latest release
         run: |
           tag="main-${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}"
+          echo "tag=$tag" >> "$GITHUB_ENV"
           gh release create "$tag" app.jar app.jar.sha256 --target "$GITHUB_SHA" --title "$tag" --latest \
             --notes "main ${GITHUB_SHA} 빌드. 서버가 받아 배포한다."
+      # The server's hook.py checks the HMAC and wakes its deploy at once; its 15-minute timer covers a lost call.
+      - name: Tell the server to deploy now
+        env:
+          DEPLOY_HOOK_KEY: ${{ secrets.DEPLOY_HOOK_KEY }}
+        run: |
+          body=$(jq -nc --arg tag "$tag" --argjson sent "$(date +%s)" '{tag: $tag, sent: $sent}')
+          # The key stays in the environment, out of the process list.
+          sig=$(printf '%s' "$body" | python3 -c 'import hashlib, hmac, os, sys; print(hmac.new(os.environ["DEPLOY_HOOK_KEY"].encode(), sys.stdin.buffer.read(), hashlib.sha256).hexdigest())')
+          curl -fsS --max-time 20 --retry 3 --retry-all-errors -X POST -H 'Content-Type: application/json' \
+            -H "X-Signature-256: sha256=$sig" --data "$body" https://commerce-deploy.cheotmadi.app/ ||
+            echo "::warning::The deploy webhook failed; the server's timer deploys $tag within 15 minutes."
       - name: Keep the newest 5 releases
         run: |
           gh release list --limit 100 --json tagName,createdAt --jq 'sort_by(.createdAt) | reverse | .[5:][].tagName | select(startswith("main-"))' |
