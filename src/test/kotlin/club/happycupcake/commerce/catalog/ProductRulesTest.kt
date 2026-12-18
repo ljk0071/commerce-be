@@ -3,7 +3,14 @@ package club.happycupcake.commerce.catalog
 import club.happycupcake.commerce.catalog.domain.Category
 import club.happycupcake.commerce.catalog.domain.Product
 import club.happycupcake.commerce.catalog.domain.ProductImage
+import io.kotest.property.Arb
+import io.kotest.property.arbitrary.int
+import io.kotest.property.arbitrary.long
+import io.kotest.property.arbitrary.orNull
+import io.kotest.property.checkAll
+import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatCode
 import org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import org.junit.jupiter.api.Test
 
@@ -33,5 +40,17 @@ class ProductRulesTest {
         assertThatIllegalArgumentException().isThrownBy { product(stockQuantity = -1) }.withMessage("stockQuantity must not be negative")
         assertThatIllegalArgumentException().isThrownBy { product(maxPerOrder = 0) }.withMessage("maxPerOrder must be at least 1")
         assertThatIllegalArgumentException().isThrownBy { product(images = emptyList()) }.withMessage("a product needs at least one image")
+    }
+
+    @Test
+    fun `어떤 값이 와도 규칙을 모두 지킬 때만 만들어진다`() {
+        runBlocking {
+            checkAll(Arb.long(-10L..100_000L), Arb.long(-10L..100_000L).orNull(0.3), Arb.int(-5..100), Arb.int(-5..100)) { price, listPrice, stock, maxPerOrder ->
+                val valid = price >= 0 && (listPrice == null || listPrice > price) && stock >= 0 && maxPerOrder >= 1
+                val creating = assertThatCode { product(price, listPrice, stock, maxPerOrder) }
+
+                if (valid) creating.doesNotThrowAnyException() else creating.isInstanceOf(IllegalArgumentException::class.java)
+            }
+        }
     }
 }

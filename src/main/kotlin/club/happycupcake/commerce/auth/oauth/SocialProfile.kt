@@ -2,6 +2,7 @@ package club.happycupcake.commerce.auth.oauth
 
 import club.happycupcake.commerce.auth.AuthConstraints
 import club.happycupcake.commerce.auth.controller.dto.response.OAuthProvider
+import club.happycupcake.commerce.common.truncate
 import jakarta.servlet.http.HttpServletRequest
 import org.slf4j.LoggerFactory
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken
@@ -63,7 +64,9 @@ class SocialProfiles(private val jsonMapper: JsonMapper) {
         }.getOrNull()
     }
 
-    /** 이름이 없으면 이메일 앞부분을 쓴다. 계약의 이름 길이(30자)에 맞춘다. */
-    private fun displayName(name: String?, email: String): String =
-        name?.trim().orEmpty().ifEmpty { email.substringBefore('@') }.take(AuthConstraints.SignupRequest.NAME_MAX_LENGTH)
+    companion object {
+        /** 이름이 없으면 이메일 앞부분을 쓴다. 계약의 이름 길이(30자)에 맞춘다. */
+        internal fun displayName(name: String?, email: String): String =
+            name?.trim().orEmpty().ifEmpty { email.substringBefore('@') }.truncate(AuthConstraints.SignupRequest.NAME_MAX_LENGTH)
+    }
 }

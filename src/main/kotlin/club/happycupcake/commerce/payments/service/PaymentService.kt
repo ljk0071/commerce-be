@@ -2,6 +2,7 @@ package club.happycupcake.commerce.payments.service
 
 import club.happycupcake.commerce.auth.domain.UserRepository
 import club.happycupcake.commerce.catalog.service.CatalogService.Companion.won
+import club.happycupcake.commerce.common.truncate
 import club.happycupcake.commerce.orders.controller.dto.request.ConfirmPaymentRequest
 import club.happycupcake.commerce.orders.controller.dto.response.OrderResponse
 import club.happycupcake.commerce.orders.controller.dto.response.PaymentCheckoutResponse
@@ -55,7 +56,7 @@ class PaymentService(
             clientKey = tossProperties.clientKey,
             customerKey = user.customerKey.toString(),
             tossOrderId = order.tossOrderId,
-            orderName = orderName(order),
+            orderName = orderName(order.lines.first().name, order.lines.size),
             amount = won(order.total),
             customerName = user.name,
             customerEmail = user.email,
@@ -128,13 +129,13 @@ class PaymentService(
         if (!order.isPayable(now)) throw OrderNotPayableException(order.status, expired = order.status == OrderStatus.PENDING_PAYMENT)
     }
 
-    /** 첫 상품명과 "외 N건". 토스 규칙대로 100자까지다. */
-    private fun orderName(order: Order): String {
-        val name = order.lines.first().name + if (order.lines.size > 1) " 외 ${order.lines.size - 1}건" else ""
-        return name.codePoints().limit(ORDER_NAME_MAX.toLong()).toArray().let { String(it, 0, it.size) }
-    }
+    companion object {
+        private const val ORDER_NAME_MAX = 100
 
-    private companion object {
-        const val ORDER_NAME_MAX = 100
+        /** 첫 상품명과 "외 N건". 토스 규칙대로 100자까지다. */
+        internal fun orderName(firstName: String, lineCount: Int): String {
+            val name = firstName + if (lineCount > 1) " 외 ${lineCount - 1}건" else ""
+            return name.truncate(ORDER_NAME_MAX)
+        }
     }
 }
