@@ -1,9 +1,11 @@
 package club.happycupcake.commerce.config
 
 import club.happycupcake.commerce.TestcontainersConfiguration
+import club.happycupcake.commerce.payments.toss.TossPayments
 import club.happycupcake.commerce.payments.toss.TossPaymentsApi
 import club.happycupcake.commerce.support.FakeOtlpReceiver
 import club.happycupcake.commerce.support.FakeTossConfiguration
+import club.happycupcake.commerce.support.FakeTossServer
 import io.micrometer.observation.Observation
 import io.micrometer.observation.ObservationRegistry
 import io.micrometer.tracing.Tracer
@@ -52,6 +54,8 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester
 class OtlpExportTest(
     @Autowired private val mvc: MockMvcTester,
     @Autowired private val toss: TossPaymentsApi,
+    @Autowired private val tossPayments: TossPayments,
+    @Autowired private val tossServer: FakeTossServer,
     @Autowired private val redis: StringRedisTemplate,
     @Autowired private val observations: ObservationRegistry,
     @Autowired private val tracer: Tracer,
@@ -65,6 +69,11 @@ class OtlpExportTest(
         mvc.post().uri("/api/v1/auth/login").with(csrf()).contentType(MediaType.APPLICATION_JSON)
             .content("""{"email":"$EMAIL_MARKER","password":"password123"}""").exchange()
         runCatching { toss.get(PAYMENT_KEY_MARKER) }
+        // 타임아웃과 5xx. Spring의 예외 메시지에는 전체 URL이 들어가고, 예외 메시지는 span과 로그에 남는다.
+        tossServer.onLookUp(PAYMENT_KEY_MARKER) { Thread.sleep(FakeTossServer.SLOW_MILLIS) }
+        tossPayments.lookUp(PAYMENT_KEY_MARKER, "order-1", 1_000)
+        tossServer.outage(PAYMENT_KEY_MARKER)
+        tossPayments.lookUp(PAYMENT_KEY_MARKER, "order-1", 1_000)
         redis.hasKey("otlp-export-check")
         val traceId: String = Observation.createNotStarted("otlp.export.check", observations).observe(
             Supplier {
@@ -99,6 +108,8 @@ class OtlpExportTest(
         // 쿼리 값, 요청 본문(로그인 이메일, 로컬 프로필의 SQL 바인딩 로그), 토스 paymentKey는 어디로도 나가지 않는다.
         val all = receiver.received.joinToString("") { it.text }
         assertThat(all).doesNotContain(QUERY_MARKER, EMAIL_MARKER, PAYMENT_KEY_MARKER)
+        assertThat(traces).contains("HttpTimeoutException") // 예외 메시지는 span과 로그에 남는다: 위 검사가 헛돌지 않았다는 뜻이다.
+        assertThat(output).contains("토스 결제 조회 응답 없음").doesNotContain(PAYMENT_KEY_MARKER)
         assertThat(output).contains(EMAIL_MARKER) // 바인딩 로그는 콘솔에는 남는다: 위 검사가 헛돌지 않았다는 뜻이다.
     }
 

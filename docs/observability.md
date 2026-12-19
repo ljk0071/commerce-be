@@ -67,8 +67,8 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 ./gradlew bootRun
 - JDBC span에는 `?` 자리표시자가 있는 SQL만 남고 바인딩 값은 남지 않는다(`jdbc.datasource-proxy.include-parameter-values` 기본값 false).
 - Redis span에는 명령 이름만 남고 키와 값은 남지 않는다(Lettuce 기본값). 세션 키에 세션 id가 들어 있다.
 - 로그 레코드에는 MDC, key-value, 메시지 인자를 속성으로 넣지 않는다(OpenTelemetry Logback appender 기본값). local 프로필의 SQL 바인딩 trace 로그(`org.hibernate.orm.jdbc.bind`)는 콘솔에만 남기고 OTLP로 보내지 않는다(`logback-spring.xml`).
-- 예외가 난 span에는 예외 메시지가 남는다. 토스가 4xx로 답하면 토스 응답 본문(오류 코드와 메시지)이 메시지에 들어간다. 우리가 보낸 요청 본문은 들어가지 않는다.
-- 로그 메시지 자체에 개인정보를 쓰지 않는다. 지금 로그는 주문, 결제 id와 토스 paymentKey까지만 쓴다.
+- 예외가 난 span에는 예외 메시지가 남는다. 토스가 4xx로 답하면 토스 응답 본문(오류 코드와 메시지)이 메시지에 들어간다. 우리가 보낸 요청 본문은 들어가지 않는다. 타임아웃과 연결 오류의 메시지에는 Spring이 전체 URL을 넣으므로, 토스 클라이언트는 URL이 없는 메시지로 바꾼다(`TossClientConfiguration`).
+- 로그 메시지 자체에 개인정보를 쓰지 않는다. 지금 로그는 주문, 결제 id와 우리가 토스에 넘긴 주문 id(`tossOrderId`)까지만 쓴다. 토스 paymentKey는 쓰지 않는다.
 - `/actuator`는 health만 노출하고, 보안 규칙은 그대로다(인증이 필요하다).
 
 ## 구현 메모

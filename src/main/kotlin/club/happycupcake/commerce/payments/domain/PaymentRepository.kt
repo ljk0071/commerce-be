@@ -30,9 +30,15 @@ interface PaymentRepository : JpaRepository<Payment, UUID> {
     )
     fun findStaleConfirming(before: Instant, afterAt: Instant, afterId: UUID, pageable: Pageable): List<Keyset>
 
-    /** 환불해야 하는데 아직 환불하지 못한 결제. 정리 작업이 [afterId] 다음부터 id 순서로 다시 시도한다. */
-    @Query("select p.id from Payment p where p.status = 'DONE' and p.refundRequired = true and p.id > :afterId order by p.id")
-    fun findRefundRequiredIds(afterId: UUID, pageable: Pageable): List<UUID>
+    /** 환불됐는지 모르거나 아직 환불하지 못한 결제([Payment.awaitsRefund]). 정리 작업이 [afterId] 다음부터 id 순서로 다시 시도한다. */
+    @Query(
+        """
+        select p.id from Payment p
+        where (p.status = 'REFUNDING' or (p.status = 'DONE' and p.refundRequired = true)) and p.id > :afterId
+        order by p.id
+        """,
+    )
+    fun findAwaitingRefundIds(afterId: UUID, pageable: Pageable): List<UUID>
 
     /**
      * 주문의 승인된 결제. 첫째가 주문의 결제다. 환불하지 않은 것, 주문에 쓰인 것(환불할 결제가 아닌 것), 먼저 승인된 것, id 순이다.

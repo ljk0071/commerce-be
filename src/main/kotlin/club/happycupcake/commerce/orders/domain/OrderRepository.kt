@@ -17,6 +17,8 @@ interface OrderRepository : JpaRepository<Order, UUID> {
 
     fun findAllByUserId(userId: UUID, pageable: Pageable): Page<Order>
 
+    fun countByUserIdAndStatusAndPaymentDueAtAfter(userId: UUID, status: OrderStatus, now: Instant): Int
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     fun findForUpdateById(id: UUID): Order?
 
@@ -33,10 +35,6 @@ interface OrderRepository : JpaRepository<Order, UUID> {
 
     @Query("select o.id from CustomerOrder o where o.userId = :userId and o.status = 'PENDING_PAYMENT' and o.paymentDueAt <= :now")
     fun findOverdueIdsByUserId(userId: UUID, now: Instant): List<UUID>
-
-    /** `SELECT ... FOR UPDATE`. 같은 주문의 결제, 취소, 만료가 하나씩 처리된다. */
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    fun findForUpdateByIdAndUserId(id: UUID, userId: UUID): Order?
 
     /** 주문번호 뒷자리. 롤백해도 돌려받지 않으므로 번호 사이가 빌 수 있다. */
     @Query(value = "select nextval('order_number_seq')", nativeQuery = true)

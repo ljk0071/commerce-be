@@ -184,6 +184,40 @@ class OrderApiTest(
     }
 
     @Test
+    fun `담은 뒤 한 주문 한도가 줄었으면 주문할 수 없고 재고는 그대로다`() {
+        val user = users.signUp()
+        val product = data.product(data.category(), name = "울 코트", stockQuantity = 10)
+        putInCart(user, product, 3)
+        jdbc.update("update products set max_per_order = 2 where id = ?", product.id)
+
+        val result = order(user)
+
+        assertThat(result).hasStatus(HttpStatus.CONFLICT)
+        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("OUT_OF_STOCK")
+        assertThat(result).bodyJson().extractingPath("$.detail").isEqualTo("울 코트 상품은 한 번에 2개까지 주문할 수 있습니다.")
+        assertThat(stock(product)).isEqualTo(10)
+        putInCart(user, product, 2)
+        assertThat(order(user)).hasStatus(HttpStatus.CREATED)
+    }
+
+    @Test
+    fun `결제하지 않은 주문은 한 사람이 다섯 건까지 둘 수 있고, 하나를 취소하면 다시 주문할 수 있다`() {
+        val user = users.signUp()
+        val product = data.product(data.category(), stockQuantity = 10)
+        val ids = (1..5).map { putInCart(user, product, 1); id(order(user)) }
+        putInCart(user, product, 1)
+
+        val result = order(user)
+
+        assertThat(result).hasStatus(HttpStatus.CONFLICT)
+        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("CONFLICT")
+        assertThat(result).bodyJson().extractingPath("$.detail").asString().contains("결제하지 않은 주문이 5건")
+        assertThat(stock(product)).isEqualTo(5)
+        assertThat(mvc.post().uri("/api/v1/orders/{id}/cancel", ids.first()).signedIn(user).exchange()).hasStatus(HttpStatus.OK)
+        assertThat(order(user)).hasStatus(HttpStatus.CREATED)
+    }
+
+    @Test
     fun `마지막 재고를 두 사람이 동시에 주문하면 한 사람만 성공하고 재고는 0 아래로 내려가지 않는다`() {
         val product = data.product(data.category(), stockQuantity = 1)
         val buyers = (1..2).map { users.signUp().also { u -> putInCart(u, product, 1) } }

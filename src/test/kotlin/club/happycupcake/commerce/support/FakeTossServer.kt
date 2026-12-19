@@ -30,20 +30,29 @@ import tools.jackson.databind.json.JsonMapper
  * | `precanceled_`| 200, `DONE`. 취소는 400 `ALREADY_CANCELED_PAYMENT` | 그 결제                  |
  * | `bare_`       | 200, `DONE`. 결제수단, 승인 시각, 영수증이 없다     | 그 결제                   |
  * | `garbled_`    | 400, JSON이 아닌 본문                            | 403, JSON이 아닌 본문     |
+ * | `truncated_`  | 승인은 되지만 본문이 중간에 끊긴다                  | 그 결제                   |
+ * | `lost_`       | 승인은 되지만 본문이 끊기고, 다시 보내면 400         | 그 결제                   |
  * | 그 밖         | 200, `DONE`, 카드                                | 그 결제                   |
  *
- * 접두사와 따로 [outage], [busyConfirms], [busyCancels], [onLookUp], [onCancel]으로 paymentKey 하나의 응답을 바꿀 수 있다.
+ * POST는 실제 토스처럼 같은 Idempotency-Key에 처음 응답을 오류까지 그대로 돌려준다. 409 `IDEMPOTENT_REQUEST_PROCESSING`은 기억하지 않는다.
+ *
+ * 접두사와 따로 [outage], [allowRefund], [busyConfirms], [busyCancels], [onConfirm], [onLookUp], [onCancel]으로 paymentKey 하나의 응답을 바꿀 수 있다.
  */
 class FakeTossServer : DisposableBean {
 
     data class Recorded(val method: String, val path: String, val authorization: String?, val idempotencyKey: String?, val body: Map<String, Any?>)
 
+    private class Reply(val status: Int, val bytes: ByteArray, val contentType: String)
+
     private val json = JsonMapper.builder().build()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val payments = ConcurrentHashMap<String, Map<String, Any?>>()
     private val outages = ConcurrentHashMap<String, Boolean>()
+    private val replies = ConcurrentHashMap<String, Reply>()
+    private val refundable = ConcurrentHashMap.newKeySet<String>()
     private val busyConfirms = ConcurrentHashMap<String, AtomicInteger>()
     private val busyCancels = ConcurrentHashMap<String, AtomicInteger>()
+    private val confirmHooks = ConcurrentHashMap<String, () -> Unit>()
     private val lookUpHooks = ConcurrentHashMap<String, () -> Unit>()
     private val cancelHooks = ConcurrentHashMap<String, () -> Unit>()
 
@@ -73,6 +82,11 @@ class FakeTossServer : DisposableBean {
         outages.remove(paymentKey)
     }
 
+    /** `norefund_` 결제를 이제부터 취소할 수 있게 한다. 이미 거절한 Idempotency-Key에는 계속 그 거절을 돌려준다. */
+    fun allowRefund(paymentKey: String) {
+        refundable += paymentKey
+    }
+
     /** 그 결제의 승인 요청 [times]번에 409 `IDEMPOTENT_REQUEST_PROCESSING`으로 답한다. 같은 키의 첫 요청이 아직 처리 중인 경우다. */
     fun busyConfirms(paymentKey: String, times: Int) {
         busyConfirms[paymentKey] = AtomicInteger(times)
@@ -81,6 +95,11 @@ class FakeTossServer : DisposableBean {
     /** 그 결제의 취소 요청 [times]번에 409 `IDEMPOTENT_REQUEST_PROCESSING`으로 답한다. 같은 키의 첫 요청이 아직 처리 중인 경우다. */
     fun busyCancels(paymentKey: String, times: Int) {
         busyCancels[paymentKey] = AtomicInteger(times)
+    }
+
+    /** 그 결제의 승인 요청이 오면 응답하기 전에 [hook]을 부른다. */
+    fun onConfirm(paymentKey: String, hook: () -> Unit) {
+        confirmHooks[paymentKey] = hook
     }
 
     /** 그 결제를 조회하면 응답하기 전에 [hook]을 부른다. 조회하는 동안의 서버 상태를 볼 때 쓴다. */
@@ -106,8 +125,9 @@ class FakeTossServer : DisposableBean {
         }
         val busy = if (cancelling) busyCancels[paymentKey] else busyConfirms[paymentKey].takeIf { path == "/v1/payments/confirm" }
         if ((busy?.getAndDecrement() ?: 0) > 0) {
-            return respond(exchange, 409, mapOf("code" to "IDEMPOTENT_REQUEST_PROCESSING", "message" to "이전 요청을 처리중 입니다."))
+            return send(exchange, Reply(409, json.writeValueAsBytes(mapOf("code" to "IDEMPOTENT_REQUEST_PROCESSING", "message" to "이전 요청을 처리중 입니다.")), JSON))
         }
+        replayKey(exchange)?.let(replies::get)?.let { return send(exchange, it) }
         when {
             exchange.requestMethod == "POST" && path == "/v1/payments/confirm" -> confirm(exchange, body)
             exchange.requestMethod == "POST" && path.endsWith("/cancel") -> cancel(exchange, path.removePrefix("/v1/payments/").removeSuffix("/cancel"))
@@ -118,12 +138,15 @@ class FakeTossServer : DisposableBean {
 
     private fun confirm(exchange: HttpExchange, body: Map<String, Any?>) {
         val paymentKey = body["paymentKey"] as String
+        confirmHooks[paymentKey]?.invoke()
         when {
             paymentKey.startsWith("fail_") ->
                 respond(exchange, 400, mapOf("code" to "REJECT_CARD_PAYMENT", "message" to "한도초과 혹은 잔액부족으로 결제에 실패했습니다."))
             paymentKey.startsWith("garbled_") -> respondText(exchange, 400, "<html>Bad Request</html>")
             paymentKey.startsWith("down_") || paymentKey.startsWith("blackhole_") ->
                 respond(exchange, 500, mapOf("code" to "FAILED_INTERNAL_SYSTEM_PROCESSING", "message" to "내부 시스템 처리 작업이 실패했습니다."))
+            paymentKey.startsWith("lost_") && payments.containsKey(paymentKey) ->
+                respond(exchange, 400, mapOf("code" to "INVALID_REQUEST", "message" to "잘못된 요청입니다."))
             else -> {
                 val waiting = paymentKey.startsWith("vbank_")
                 val payment =
@@ -136,6 +159,8 @@ class FakeTossServer : DisposableBean {
                     )
                 payments[paymentKey] = payment
                 if (paymentKey.startsWith("slow_")) Thread.sleep(SLOW_MILLIS)
+                val truncated = Reply(200, "{\"paymentKey\":".toByteArray(), JSON)
+                if (paymentKey.startsWith("truncated_") || paymentKey.startsWith("lost_")) return send(exchange, truncated)
                 respond(exchange, 200, payment)
             }
         }
@@ -155,7 +180,7 @@ class FakeTossServer : DisposableBean {
     private fun cancel(exchange: HttpExchange, paymentKey: String) {
         cancelHooks[paymentKey]?.invoke()
         val payment = payments[paymentKey] ?: return respond(exchange, 404, mapOf("code" to "NOT_FOUND_PAYMENT", "message" to "존재하지 않는 결제 정보 입니다."))
-        if (paymentKey.startsWith("norefund_")) {
+        if (paymentKey.startsWith("norefund_") && paymentKey !in refundable) {
             return respond(exchange, 403, mapOf("code" to "NOT_CANCELABLE_PAYMENT", "message" to "취소 할 수 없는 결제 입니다."))
         }
         if (payment["status"] == "CANCELED" || paymentKey.startsWith("precanceled_")) {
@@ -179,15 +204,24 @@ class FakeTossServer : DisposableBean {
                 )
             }
 
-    private fun respond(exchange: HttpExchange, status: Int, body: Any) = respond(exchange, status, json.writeValueAsBytes(body), "application/json")
+    private fun respond(exchange: HttpExchange, status: Int, body: Any) = respond(exchange, Reply(status, json.writeValueAsBytes(body), JSON))
 
-    private fun respondText(exchange: HttpExchange, status: Int, body: String) = respond(exchange, status, body.toByteArray(), "text/html")
+    private fun respondText(exchange: HttpExchange, status: Int, body: String) = respond(exchange, Reply(status, body.toByteArray(), "text/html"))
 
-    private fun respond(exchange: HttpExchange, status: Int, bytes: ByteArray, contentType: String) {
-        exchange.responseHeaders.add("Content-Type", contentType)
+    /** 처음 응답을 Idempotency-Key로 기억하고 보낸다. */
+    private fun respond(exchange: HttpExchange, reply: Reply) {
+        replayKey(exchange)?.let { replies.putIfAbsent(it, reply) }
+        send(exchange, reply)
+    }
+
+    private fun replayKey(exchange: HttpExchange): String? =
+        exchange.requestHeaders.getFirst("Idempotency-Key")?.let { "${exchange.requestMethod} ${exchange.requestURI.path} $it" }
+
+    private fun send(exchange: HttpExchange, reply: Reply) {
+        exchange.responseHeaders.add("Content-Type", reply.contentType)
         runCatching {
-            exchange.sendResponseHeaders(status, bytes.size.toLong())
-            exchange.responseBody.write(bytes)
+            exchange.sendResponseHeaders(reply.status, reply.bytes.size.toLong())
+            exchange.responseBody.write(reply.bytes)
         }
     }
 
@@ -196,6 +230,7 @@ class FakeTossServer : DisposableBean {
     companion object {
         /** 테스트의 읽기 타임아웃([FakeTossConfiguration])보다 길다. */
         const val SLOW_MILLIS = 1_500L
+        private const val JSON = "application/json"
         const val CLIENT_KEY = "test_gck_fake_client_key"
         const val SECRET_KEY = "test_gsk_fake_secret_key"
     }

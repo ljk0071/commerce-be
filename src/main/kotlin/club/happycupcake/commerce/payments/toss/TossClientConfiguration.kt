@@ -1,7 +1,9 @@
 package club.happycupcake.commerce.payments.toss
 
+import java.io.IOException
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.web.client.ResourceAccessException
 import org.springframework.web.client.support.RestClientHttpServiceGroupConfigurer
 import org.springframework.web.service.registry.ImportHttpServices
 
@@ -19,6 +21,24 @@ class TossClientConfiguration {
         RestClientHttpServiceGroupConfigurer { groups ->
             groups.filterByName(GROUP).forEachClient { _, builder ->
                 builder.defaultHeaders { it.setBasicAuth(properties.secretKey, "") }
+            }
+        }
+
+    /**
+     * 타임아웃과 연결 오류를 URL이 없는 메시지로 바꾼다. Spring이 만드는 메시지에는 전체 URL이 들어가고, 토스 조회와 취소는 경로에 paymentKey가
+     * 있다. 예외 메시지는 로그와 span에 남는다(docs/observability.md).
+     */
+    @Bean
+    fun tossErrorsWithoutUrl() =
+        RestClientHttpServiceGroupConfigurer { groups ->
+            groups.filterByName(GROUP).forEachClient { _, builder ->
+                builder.requestInterceptor { request, body, execution ->
+                    try {
+                        execution.execute(request, body)
+                    } catch (e: IOException) {
+                        throw ResourceAccessException("토스 ${request.method} 요청 실패: ${e.javaClass.simpleName}", e)
+                    }
+                }
             }
         }
 

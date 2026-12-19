@@ -170,9 +170,13 @@ management:
     web:
       exposure:
         include: health
-  # /actuator/health/readiness answers 200 only once the app takes traffic; the server's deploy.sh waits for it.
+  # /actuator/health/readiness answers 200 only once the app takes traffic and reaches PostgreSQL and Redis; the server's
+  # deploy.sh waits for it. Liveness leaves them out: restarting the app does not bring a database back.
   endpoint:
     health:
+      group:
+        readiness:
+          include: readinessState,db,redis
       probes:
         enabled: true
   opentelemetry:

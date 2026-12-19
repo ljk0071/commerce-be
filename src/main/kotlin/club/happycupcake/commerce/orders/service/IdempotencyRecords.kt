@@ -13,12 +13,13 @@ enum class IdempotentOperation { CREATE_ORDER, CONFIRM_PAYMENT }
 
 /**
  * `idempotency_record` 테이블(BACKEND_GUIDE "주문 생성과 Idempotency-Key"). 부르는 쪽의 트랜잭션 안에서 쓴다.
- * 그 트랜잭션이 롤백하면 넣은 키 행도 사라져, 같은 키로 다시 보낸 요청을 처음부터 처리한다.
+ * 그 트랜잭션이 롤백하면 넣은 키 행도 사라져, 같은 키로 다시 보낸 요청을 처음부터 처리한다. 결제 승인은 토스를 부르기 전에 키를 커밋하므로
+ * 실패하면 [abandon]으로 지운다.
  */
 @Component
 class IdempotencyRecords(private val jdbc: JdbcClient, private val jsonMapper: JsonMapper, private val insertIfAbsent: InsertIfAbsent) {
 
-    /** 이미 처리한 요청. [orderId]는 그 요청이 만들거나 바꾼 주문이다. */
+    /** 이미 받은 요청. [orderId]는 그 요청이 만들거나 바꾼 주문이다. 결제 승인이 진행 중이거나 서버가 도중에 멈췄으면 null이다. */
     data class Previous(val operation: IdempotentOperation, val requestHash: String, val orderId: UUID?)
 
     /**
@@ -58,6 +59,14 @@ class IdempotencyRecords(private val jdbc: JdbcClient, private val jsonMapper: J
     fun complete(userId: UUID, key: UUID, orderId: UUID) {
         jdbc.sql("update idempotency_record set order_id = :orderId where user_id = :userId and idempotency_key = :key")
             .param("orderId", orderId)
+            .param("userId", userId)
+            .param("key", key)
+            .update()
+    }
+
+    /** 끝내지 못한 요청의 키를 지운다. 같은 키로 다시 보내면 처음부터 처리한다. [complete]한 키는 그대로 둔다. */
+    fun abandon(userId: UUID, key: UUID) {
+        jdbc.sql("delete from idempotency_record where user_id = :userId and idempotency_key = :key and order_id is null")
             .param("userId", userId)
             .param("key", key)
             .update()

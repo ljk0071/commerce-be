@@ -33,7 +33,7 @@ CI는 서버에 접속하지 않는다. 웹훅은 "확인하라"는 신호일 �
 
 서버는 `/var/lib/commerce/jvm`을 `/jvm`에 붙인다. 같은 이름의 힙 덤프(`java_pid1.hprof`)가 있으면 JVM은 덮어쓰지 않으므로, 덤프를 확인한 뒤에는 옮기거나 지운다.
 
-Spring 쪽은 graceful shutdown(20초)과 readiness·liveness probe를 켰다. compose는 컨테이너를 멈출 때 30초를 기다린다. `/actuator/health`는 로그인 없이 상태(UP/DOWN)만 보여 준다.
+Spring 쪽은 graceful shutdown(20초)과 readiness·liveness probe를 켰다. compose는 컨테이너를 멈출 때 30초를 기다린다. readiness는 PostgreSQL과 Redis에 닿는지도 본다. liveness는 보지 않는다. 앱을 다시 띄워도 DB가 낫지 않아서다. `/actuator/health`는 로그인 없이 상태(UP/DOWN)만 보여 준다.
 
 ## jcmd로 진단
 
