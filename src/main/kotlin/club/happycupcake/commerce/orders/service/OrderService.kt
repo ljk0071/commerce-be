@@ -54,6 +54,7 @@ class OrderService(
     private val approvals: UnknownApprovals,
     private val refunds: Refunds,
     private val leases: OrderLeases,
+    private val admission: OrderAdmission,
     private val clock: Clock,
     transactionManager: PlatformTransactionManager,
 ) {
@@ -65,10 +66,12 @@ class OrderService(
 
     /**
      * 장바구니 전체로 주문을 만든다. 한 트랜잭션에서 키를 차지하고, 장바구니를 잠그고, 재고를 예약하고, 주문을 넣고, 장바구니를 비운다.
-     * 어느 단계든 실패하면 롤백해 키 행까지 남지 않는다.
+     * 어느 단계든 실패하면 롤백해 키 행까지 남지 않는다. 주문이 몰리면 트랜잭션을 열기 전에 차례를 기다린다([OrderAdmission]).
      */
-    @Transactional
-    fun createOrder(userId: UUID, idempotencyKey: UUID, request: CreateOrderRequest): Created {
+    fun createOrder(userId: UUID, idempotencyKey: UUID, request: CreateOrderRequest): Created =
+        admission.enter { transaction.execute { create(userId, idempotencyKey, request) }!! }
+
+    private fun create(userId: UUID, idempotencyKey: UUID, request: CreateOrderRequest): Created {
         val requestHash = idempotencyRecords.hash(request)
         idempotencyRecords.claim(userId, idempotencyKey, IdempotentOperation.CREATE_ORDER, requestHash)?.let { previous ->
             if (previous.operation != IdempotentOperation.CREATE_ORDER || previous.requestHash != requestHash) {
