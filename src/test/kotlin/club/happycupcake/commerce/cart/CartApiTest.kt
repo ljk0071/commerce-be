@@ -221,7 +221,7 @@ class CartApiTest(
     }
 
     @Test
-    fun `담은 뒤 판매를 멈춘(삭제된) 상품은 장바구니에 보이지 않고 그 장바구니로는 주문할 수 없다`() {
+    fun `담은 뒤 판매를 멈춘(삭제된) 상품은 장바구니에 보이지 않고, 그 상품을 빼고 주문한다`() {
         val user = users.signUp()
         val product = data.product(data.category())
         assertThat(set(user, product.id, 1)).hasStatus(HttpStatus.OK)
@@ -232,13 +232,22 @@ class CartApiTest(
         jdbc.update("update products set deleted_at = now() where id = ?", product.id)
 
         assertThat(cart(user)).bodyJson().extractingPath("$.items").asArray().isEmpty()
-        val order =
+        fun order(expectedItems: String) =
             mvc.post().uri("/api/v1/orders").signedIn(user).header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("""{"shippingAddress":{"recipient":"김테스트","phone":"01012345678","postalCode":"06236","address1":"서울시 강남구 테헤란로 1"}}""")
+                .content("""{"shippingAddress":{"recipient":"김테스트","phone":"01012345678","postalCode":"06236","address1":"서울시 강남구 테헤란로 1"}$expectedItems}""")
                 .exchange()
-        assertThat(order).hasStatus(HttpStatus.CONFLICT)
-        assertThat(order).bodyJson().extractingPath("$.code").isEqualTo("OUT_OF_STOCK")
+        val empty = order("")
+        assertThat(empty).hasStatus(HttpStatus.CONFLICT)
+        assertThat(empty).bodyJson().extractingPath("$.code").isEqualTo("CART_EMPTY")
+
+        // 주문서는 화면에 보이는 장바구니를 expectedItems로 보낸다.
+        val other = data.product(data.category())
+        assertThat(set(user, other.id, 1)).hasStatus(HttpStatus.OK)
+        val placed = order(""","expectedItems":[{"productId":"${other.id}","quantity":1}]""")
+        assertThat(placed).hasStatus(HttpStatus.CREATED)
+        assertThat(placed).bodyJson().extractingPath("$.lines[*].productId").asArray().containsExactly(other.id.toString())
+        assertThat(cartItems.findByCartIdAndProductId(cart.id, product.id)).isNull()
     }
 
     private fun set(user: SignedIn, productId: UUID, quantity: Int): MvcTestResult =

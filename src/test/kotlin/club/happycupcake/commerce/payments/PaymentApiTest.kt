@@ -3,20 +3,27 @@ package club.happycupcake.commerce.payments
 import club.happycupcake.commerce.TestcontainersConfiguration
 import club.happycupcake.commerce.catalog.CatalogTestData
 import club.happycupcake.commerce.orders.controller.dto.request.ConfirmPaymentRequest
+import club.happycupcake.commerce.orders.service.IdempotencyRecords
+import club.happycupcake.commerce.orders.service.IdempotentOperation
+import club.happycupcake.commerce.orders.service.OrderExpiry
 import club.happycupcake.commerce.orders.service.OrderNotFoundException
 import club.happycupcake.commerce.payments.service.PaymentService
 import club.happycupcake.commerce.payments.toss.TossPayments
+import club.happycupcake.commerce.payments.toss.TossPaymentsApi
 import club.happycupcake.commerce.support.FakeTossConfiguration
 import club.happycupcake.commerce.support.FakeTossServer
 import club.happycupcake.commerce.support.SignedIn
 import club.happycupcake.commerce.support.TestUsers
 import club.happycupcake.commerce.support.signedIn
 import com.jayway.jsonpath.JsonPath
+import com.zaxxer.hikari.HikariDataSource
 import java.time.OffsetDateTime
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.Callable
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import javax.sql.DataSource
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatExceptionOfType
 import org.junit.jupiter.api.Test
@@ -29,6 +36,7 @@ import org.springframework.http.MediaType
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.assertj.MockMvcTester
 import org.springframework.test.web.servlet.assertj.MvcTestResult
+import org.springframework.transaction.support.TransactionTemplate
 
 /** 토스페이먼츠 결제. 규칙은 BACKEND_GUIDE "토스페이먼츠 결제"를 따른다. 토스는 [FakeTossServer]가 흉내 낸다. */
 @SpringBootTest
@@ -39,7 +47,12 @@ class PaymentApiTest(
     @Autowired private val data: CatalogTestData,
     @Autowired private val users: TestUsers,
     @Autowired private val toss: FakeTossServer,
+    @Autowired private val tossApi: TossPaymentsApi,
+    @Autowired private val expiry: OrderExpiry,
     @Autowired private val paymentService: PaymentService,
+    @Autowired private val idempotencyRecords: IdempotencyRecords,
+    @Autowired private val transactionTemplate: TransactionTemplate,
+    @Autowired private val dataSource: DataSource,
     @Autowired private val jdbc: JdbcTemplate,
 ) {
 
@@ -196,6 +209,23 @@ class PaymentApiTest(
     }
 
     @Test
+    fun `입금을 기다리는 결제를 취소하지 못하면 거절로 끝내지 않고 정리 작업이 다시 조회해 취소한다`() {
+        val placed = place()
+        val paymentKey = "vbank_${UUID.randomUUID()}"
+        toss.outage(paymentKey, cancelOnly = true)
+
+        assertThat(confirm(placed, paymentKey)).hasStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+        assertThat(paymentStatus(paymentKey)).isEqualTo("CONFIRMING")
+        toss.recover(paymentKey)
+        jdbc.update("update payments set attempted_at = now() - interval '5 minutes' where payment_key = ?", paymentKey)
+        expiry.settle(jdbc.queryForObject("select id from payments where payment_key = ?", UUID::class.java, paymentKey)!!)
+
+        assertThat(paymentStatus(paymentKey)).isEqualTo("REJECTED")
+        assertThat(tossApi.get(paymentKey).status).isEqualTo("CANCELED")
+        assertThat(get(placed)).bodyJson().extractingPath("$.status").isEqualTo("PENDING_PAYMENT")
+    }
+
+    @Test
     fun `응답이 늦어 타임아웃이 나면 같은 키로 다시 보내고 조회해 승인된 것을 확인한다`() {
         val placed = place()
         val paymentKey = "slow_${UUID.randomUUID()}"
@@ -206,6 +236,17 @@ class PaymentApiTest(
         assertThat(result).bodyJson().extractingPath("$.status").isEqualTo("PAID")
         val confirms = toss.requestsFor(paymentKey).filter { it.path == "/v1/payments/confirm" }
         assertThat(confirms).hasSize(2).extracting<String?> { it.idempotencyKey }.containsOnly(TossPayments.idempotencyKey("confirm", paymentKey))
+        assertThat(toss.requestsFor(paymentKey)).anyMatch { it.method == "GET" }
+        assertThat(paymentStatus(paymentKey)).isEqualTo("DONE")
+    }
+
+    @Test
+    fun `승인 응답 본문이 중간에 끊겨도 조회해 승인된 것을 확인한다`() {
+        val placed = place()
+        val paymentKey = "truncated_${UUID.randomUUID()}"
+
+        assertThat(confirm(placed, paymentKey)).hasStatus(HttpStatus.OK)
+
         assertThat(toss.requestsFor(paymentKey)).anyMatch { it.method == "GET" }
         assertThat(paymentStatus(paymentKey)).isEqualTo("DONE")
     }
@@ -287,6 +328,53 @@ class PaymentApiTest(
         } finally {
             pool.shutdown()
         }
+
+        assertThat(toss.requestsFor(paymentKey)).hasSize(1)
+    }
+
+    @Test
+    fun `토스에 승인을 요청하는 동안 커넥션을 쥐지 않는다`() {
+        val placed = place()
+        val paymentKey = "pay_${UUID.randomUUID()}"
+        val held = CopyOnWriteArrayList<Int>()
+        toss.onConfirm(paymentKey) { held += dataSource.unwrap(HikariDataSource::class.java).hikariPoolMXBean.activeConnections }
+
+        assertThat(confirm(placed, paymentKey)).hasStatus(HttpStatus.OK)
+
+        assertThat(held).containsExactly(0)
+    }
+
+    @Test
+    fun `커넥션 풀보다 많은 주문을 동시에 승인해도 모두 결제된다`() {
+        val poolSize = dataSource.unwrap(HikariDataSource::class.java).maximumPoolSize
+        val confirms =
+            (1..poolSize * 2).map {
+                val placed = place()
+                val paymentKey = "pay_${UUID.randomUUID()}"
+                toss.onConfirm(paymentKey) { Thread.sleep(100) }
+                Callable {
+                    val request = ConfirmPaymentRequest(paymentKey = paymentKey, tossOrderId = placed.tossOrderId, amount = placed.amount)
+                    paymentService.confirm(placed.user.userId, placed.orderId, UUID.randomUUID(), request).status.value
+                }
+            }
+
+        val statuses = Executors.newVirtualThreadPerTaskExecutor().use { pool -> pool.invokeAll(confirms).map { it.get() } }
+
+        assertThat(statuses).containsOnly("PAID")
+    }
+
+    @Test
+    fun `서버가 승인 도중에 멈춰 키만 남은 요청은 같은 키로 다시 보내면 처음부터 처리한다`() {
+        val placed = place()
+        val paymentKey = "pay_${UUID.randomUUID()}"
+        val key = UUID.randomUUID()
+        val request = ConfirmPaymentRequest(paymentKey = paymentKey, tossOrderId = placed.tossOrderId, amount = placed.amount)
+        transactionTemplate.executeWithoutResult {
+            idempotencyRecords.claim(placed.user.userId, key, IdempotentOperation.CONFIRM_PAYMENT, idempotencyRecords.hash(placed.orderId, request))
+        }
+
+        assertThat(confirm(placed, paymentKey, key)).hasStatus(HttpStatus.OK)
+        assertThat(confirm(placed, paymentKey, key)).hasStatus(HttpStatus.OK)
 
         assertThat(toss.requestsFor(paymentKey)).hasSize(1)
     }

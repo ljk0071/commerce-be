@@ -2,13 +2,10 @@ package club.happycupcake.commerce.payments
 
 import club.happycupcake.commerce.TestcontainersConfiguration
 import club.happycupcake.commerce.catalog.CatalogTestData
-import club.happycupcake.commerce.catalog.domain.ProductImage
-import club.happycupcake.commerce.orders.domain.Order
-import club.happycupcake.commerce.orders.domain.OrderAddress
-import club.happycupcake.commerce.orders.domain.OrderLine
 import club.happycupcake.commerce.payments.domain.Payment
 import club.happycupcake.commerce.payments.service.UnknownApprovals
 import club.happycupcake.commerce.payments.toss.TossPayments
+import club.happycupcake.commerce.payments.toss.TossPayments.Cancellation
 import club.happycupcake.commerce.payments.toss.TossPayments.Outcome
 import club.happycupcake.commerce.support.FakeTossConfiguration
 import club.happycupcake.commerce.support.FakeTossServer
@@ -65,14 +62,71 @@ class TossPaymentsTest(
     }
 
     @Test
-    fun `조회한 결제가 중단·만료됐으면 거절이고, 입금 대기처럼 끝나지 않았으면 결과를 모른다`() {
+    fun `승인 응답을 받지 못한 뒤 다시 보낸 요청이 거절돼도 조회해 승인된 것을 확인한다`() {
+        val paymentKey = key("lost_")
+
+        val outcome = toss.confirm(paymentKey, "order-1", 1_000)
+
+        assertThat(outcome).isInstanceOf(Outcome.Paid::class.java)
+        assertThat(server.requestsFor(paymentKey).map { it.method }).containsExactly("POST", "POST", "GET")
+    }
+
+    @Test
+    fun `조회한 결제가 중단·만료됐으면 거절이고, 아직 끝나지 않았으면 결과를 모른다`() {
         val aborted = key()
-        val waiting = key()
+        val inProgress = key()
         server.approved(aborted, "order-1", 1_000, status = "ABORTED")
-        server.approved(waiting, "order-1", 1_000, status = "WAITING_FOR_DEPOSIT")
+        server.approved(inProgress, "order-1", 1_000, status = "IN_PROGRESS")
 
         assertThat(toss.lookUp(aborted, "order-1", 1_000)).isEqualTo(Outcome.Rejected("ABORTED", "결제가 승인되지 않았습니다. 다시 결제해 주세요."))
-        assertThat(toss.lookUp(waiting, "order-1", 1_000)).isEqualTo(Outcome.Unknown)
+        assertThat(toss.lookUp(inProgress, "order-1", 1_000)).isEqualTo(Outcome.Unknown)
+    }
+
+    @Test
+    fun `조회한 결제가 입금을 기다리면 취소하고 거절로 본다`() {
+        val waiting = key()
+        server.approved(waiting, "order-1", 1_000, status = "WAITING_FOR_DEPOSIT")
+
+        assertThat(toss.lookUp(waiting, "order-1", 1_000)).isInstanceOf(Outcome.Rejected::class.java)
+        assertThat(server.requestsFor(waiting).map { it.path }).contains("/v1/payments/$waiting/cancel")
+    }
+
+    @Test
+    fun `취소가 거절되거나 5xx면 조회해 아직 취소되지 않은 것을 확인하고 새 키로 다시 보낸다`() {
+        val refused = key("norefund_")
+        val failed = key()
+        for (paymentKey in listOf(refused, failed)) server.approved(paymentKey, "order-1", 1_000)
+        server.outage(failed, cancelOnly = true)
+        assertThat(toss.cancel(refused, "테스트")).isEqualTo(Cancellation.REJECTED)
+        assertThat(toss.cancel(failed, "테스트")).isEqualTo(Cancellation.UNKNOWN)
+        server.allowRefund(refused)
+        server.recover(failed)
+
+        for (paymentKey in listOf(refused, failed)) {
+            // 처음 키에는 토스가 앞의 오류를 그대로 돌려주므로 그 키로만 보내면 영영 취소되지 않는다.
+            assertThat(toss.cancel(paymentKey, "테스트")).isEqualTo(Cancellation.CANCELLED)
+            val cancels = server.requestsFor(paymentKey).filter { it.path.endsWith("/cancel") }
+            assertThat(cancels.first().idempotencyKey).isEqualTo(TossPayments.idempotencyKey("cancel", paymentKey))
+            assertThat(cancels.map { it.idempotencyKey }.toSet()).hasSize(3)
+        }
+    }
+
+    @Test
+    fun `취소에 오류가 와도 조회한 결제가 취소돼 있으면 성공이고, 조회하지 못하면 결과를 모르며 새 키를 쓰지 않는다`() {
+        val cancelled = key()
+        val unreachable = key()
+        server.approved(cancelled, "order-1", 1_000, status = "CANCELED")
+        server.outage(cancelled, cancelOnly = true)
+        server.outage(unreachable)
+
+        assertThat(toss.cancel(cancelled, "테스트")).isEqualTo(Cancellation.CANCELLED)
+        assertThat(toss.cancel(unreachable, "테스트")).isEqualTo(Cancellation.UNKNOWN)
+        assertThat(server.requestsFor(unreachable).mapNotNull { it.idempotencyKey }.toSet()).hasSize(1)
+    }
+
+    @Test
+    fun `토스에 없는 결제는 취소할 수 없다`() {
+        assertThat(toss.cancel(key(), "테스트")).isEqualTo(Cancellation.REJECTED)
     }
 
     @Test
@@ -86,15 +140,15 @@ class TossPaymentsTest(
     }
 
     @Test
-    fun `취소가 처리 중으로 횟수를 넘기거나 계속 응답이 없으면 실패다`() {
+    fun `취소가 처리 중으로 횟수를 넘기거나 계속 응답이 없으면 결과를 모른다`() {
         val busy = key()
         val slow = key()
         for (paymentKey in listOf(busy, slow)) server.approved(paymentKey, "order-1", 1_000)
         server.busyCancels(busy, 10)
         server.onCancel(slow) { Thread.sleep(FakeTossServer.SLOW_MILLIS) }
 
-        assertThat(toss.cancel(busy, "테스트")).isFalse()
-        assertThat(toss.cancel(slow, "테스트")).isFalse()
+        assertThat(toss.cancel(busy, "테스트")).isEqualTo(Cancellation.UNKNOWN)
+        assertThat(toss.cancel(slow, "테스트")).isEqualTo(Cancellation.UNKNOWN)
         assertThat(server.requestsFor(busy)).hasSize(4)
         assertThat(server.requestsFor(slow)).hasSize(2)
     }
@@ -102,19 +156,9 @@ class TossPaymentsTest(
     @Test
     fun `승인 중이 아닌 결제는 조회해 정리하지 않는다`() {
         val now = Instant.now()
-        val order =
-            Order(
-                userId = UUID.randomUUID(),
-                orderNumber = "20261218-000001",
-                tossOrderId = "order-1",
-                lines = listOf(OrderLine(UUID.randomUUID(), "울 코트", ProductImage("https://images.example.com/coat.jpg", "", 800, 800), 1_000, 1)),
-                shippingFee = 0,
-                address = OrderAddress("홍길동", "01012345678", "04524", "서울 중구 세종대로 110", null, null),
-                paymentDueAt = now.plusSeconds(1_800),
-            )
-        val done = Payment(order.id, key(), "order-1", 1_000, now).apply { approve("카드", now, null) }
+        val done = Payment(UUID.randomUUID(), key(), "order-1", 1_000, now).apply { approve("카드", now, null) }
 
-        assertThatIllegalStateException().isThrownBy { approvals.settle(order, done, now) }
+        assertThatIllegalStateException().isThrownBy { approvals.settle(done) }
         assertThat(server.requestsFor(done.paymentKey)).isEmpty()
     }
 }

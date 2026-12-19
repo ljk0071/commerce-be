@@ -4,6 +4,7 @@ import club.happycupcake.commerce.TestcontainersConfiguration
 import club.happycupcake.commerce.catalog.CatalogTestData
 import club.happycupcake.commerce.catalog.domain.Product
 import club.happycupcake.commerce.common.UuidV7
+import club.happycupcake.commerce.orders.service.OrderExpiry
 import club.happycupcake.commerce.orders.service.OrderService
 import club.happycupcake.commerce.payments.toss.TossPayments
 import club.happycupcake.commerce.support.FakeTossConfiguration
@@ -12,9 +13,12 @@ import club.happycupcake.commerce.support.SignedIn
 import club.happycupcake.commerce.support.TestUsers
 import club.happycupcake.commerce.support.signedIn
 import com.jayway.jsonpath.JsonPath
+import com.zaxxer.hikari.HikariDataSource
 import java.util.UUID
 import java.util.concurrent.Callable
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import javax.sql.DataSource
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -37,6 +41,8 @@ class OrderRefundApiTest(
     @Autowired private val users: TestUsers,
     @Autowired private val toss: FakeTossServer,
     @Autowired private val orderService: OrderService,
+    @Autowired private val expiry: OrderExpiry,
+    @Autowired private val dataSource: DataSource,
     @Autowired private val jdbc: JdbcTemplate,
 ) {
 
@@ -74,6 +80,70 @@ class OrderRefundApiTest(
         assertThat(get(paid)).bodyJson().extractingPath("$.status").isEqualTo("PAID")
         assertThat(stock(paid.product)).isEqualTo(9)
         assertThat(paymentStatus(paid.paymentKey)).isEqualTo("DONE")
+    }
+
+    @Test
+    fun `토스가 한 번 거절한 환불도 다시 취소하면 새로 요청해 환불한다`() {
+        val paid = pay("norefund_")
+        assertThat(cancel(paid)).hasStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+        toss.allowRefund(paid.paymentKey)
+
+        assertThat(cancel(paid)).hasStatus(HttpStatus.OK)
+
+        assertThat(get(paid)).bodyJson().extractingPath("$.status").isEqualTo("CANCELLED")
+        assertThat(paymentStatus(paid.paymentKey)).isEqualTo("CANCELLED")
+        assertThat(stock(paid.product)).isEqualTo(10)
+    }
+
+    @Test
+    fun `환불된 뒤 주문 취소를 커밋하지 못하면 정리 작업이 같은 토스 키로 확인하고 주문 취소와 재고 반환까지 끝낸다`() {
+        val paid = pay("pay_")
+        // 재고를 돌려줄 때 integer 범위를 넘어, 토스 환불이 성공한 뒤의 커밋만 실패한다.
+        jdbc.update("update products set stock_quantity = 2147483647 where id = ?", paid.product.id)
+
+        assertThat(cancel(paid).response.status).isGreaterThanOrEqualTo(400)
+
+        assertThat(toss.requestsFor(paid.paymentKey).filter { it.path.endsWith("/cancel") }).hasSize(1)
+        assertThat(get(paid)).bodyJson().extractingPath("$.status").isEqualTo("PAID")
+        assertThat(paymentStatus(paid.paymentKey)).isEqualTo("REFUNDING")
+        jdbc.update("update products set stock_quantity = 9 where id = ?", paid.product.id)
+
+        expiry.run()
+
+        assertThat(get(paid)).bodyJson().extractingPath("$.status").isEqualTo("CANCELLED")
+        assertThat(paymentStatus(paid.paymentKey)).isEqualTo("CANCELLED")
+        assertThat(stock(paid.product)).isEqualTo(10)
+        assertThat(toss.requestsFor(paid.paymentKey).filter { it.path.endsWith("/cancel") }.map { it.idempotencyKey }.toSet())
+            .containsExactly(TossPayments.idempotencyKey("cancel", paid.paymentKey))
+    }
+
+    @Test
+    fun `환불 결과를 모르면 500이고, 다시 취소하면 환불을 확인해 주문을 취소한다`() {
+        val paid = pay("pay_")
+        toss.outage(paid.paymentKey, cancelOnly = true)
+
+        val unknown = cancel(paid)
+
+        assertThat(unknown).hasStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+        assertThat(unknown).bodyJson().extractingPath("$.detail").asString().contains("환불이 확인되면 주문이 취소됩니다")
+        assertThat(get(paid)).bodyJson().extractingPath("$.status").isEqualTo("PAID")
+        assertThat(paymentStatus(paid.paymentKey)).isEqualTo("REFUNDING")
+        toss.recover(paid.paymentKey)
+
+        assertThat(cancel(paid)).hasStatus(HttpStatus.OK)
+        assertThat(get(paid)).bodyJson().extractingPath("$.status").isEqualTo("CANCELLED")
+        assertThat(stock(paid.product)).isEqualTo(10)
+    }
+
+    @Test
+    fun `토스에 환불을 요청하는 동안 커넥션을 쥐지 않는다`() {
+        val paid = pay("pay_")
+        val held = CopyOnWriteArrayList<Int>()
+        toss.onCancel(paid.paymentKey) { held += dataSource.unwrap(HikariDataSource::class.java).hikariPoolMXBean.activeConnections }
+
+        assertThat(cancel(paid)).hasStatus(HttpStatus.OK)
+
+        assertThat(held).containsExactly(0)
     }
 
     @Test

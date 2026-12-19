@@ -10,8 +10,8 @@ import java.time.Instant
 import java.util.UUID
 import org.hibernate.envers.Audited
 
-/** 결제 상태. [CONFIRMING]은 승인을 요청했지만 결과를 아직 모르는 상태다. */
-enum class PaymentStatus { CONFIRMING, DONE, REJECTED, CANCELLED }
+/** 결제 상태. [CONFIRMING]은 승인을, [REFUNDING]은 주문을 취소하려고 환불을 요청했지만 결과를 아직 모르는 상태다. */
+enum class PaymentStatus { CONFIRMING, DONE, REJECTED, REFUNDING, CANCELLED }
 
 /**
  * 토스페이먼츠 결제 한 건. 승인을 요청하기 전에 [PaymentStatus.CONFIRMING]으로 먼저 커밋해 둔다(BACKEND_GUIDE "confirmPayment" 5번).
@@ -89,9 +89,25 @@ class Payment(orderId: UUID, paymentKey: String, tossOrderId: String, amount: Lo
         refundRequired = true
     }
 
+    /** 환불을 요청했거나 해야 하는데 아직 환불됐는지 모른다. 정리 작업이 환불될 때까지 다시 시도한다. */
+    val awaitsRefund: Boolean
+        get() = status == PaymentStatus.REFUNDING || (status == PaymentStatus.DONE && refundRequired)
+
+    /** 주문을 취소하려고 환불을 요청한다. 토스를 부르기 전에 커밋한다. 결과를 몰랐던 환불을 다시 요청할 수 있다. */
+    fun requestRefund() {
+        check(status == PaymentStatus.DONE || status == PaymentStatus.REFUNDING) { "payment $id in $status cannot request a refund" }
+        status = PaymentStatus.REFUNDING
+    }
+
+    /** 토스가 환불을 거절했다. 결제는 승인된 그대로다. */
+    fun refuseRefund() {
+        check(status == PaymentStatus.REFUNDING) { "payment $id in $status has no refund to refuse" }
+        status = PaymentStatus.DONE
+    }
+
     /** 토스에서 전액 취소(환불)했다. 결제 정보는 그대로 남는다. */
     fun refund() {
-        check(status == PaymentStatus.DONE) { "payment $id in $status cannot be refunded" }
+        check(status == PaymentStatus.DONE || status == PaymentStatus.REFUNDING) { "payment $id in $status cannot be refunded" }
         status = PaymentStatus.CANCELLED
     }
 

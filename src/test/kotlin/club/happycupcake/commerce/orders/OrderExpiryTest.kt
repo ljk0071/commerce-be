@@ -7,8 +7,10 @@ import club.happycupcake.commerce.common.UuidV7
 import club.happycupcake.commerce.orders.domain.OrderRepository
 import club.happycupcake.commerce.orders.service.OrderCanceller
 import club.happycupcake.commerce.orders.service.OrderExpiry
+import club.happycupcake.commerce.orders.service.OrderLeases
 import club.happycupcake.commerce.orders.service.OrderProperties
 import club.happycupcake.commerce.payments.domain.PaymentRepository
+import club.happycupcake.commerce.payments.service.Refunds
 import club.happycupcake.commerce.payments.service.UnknownApprovals
 import club.happycupcake.commerce.payments.toss.TossPayments
 import club.happycupcake.commerce.support.FakeTossConfiguration
@@ -176,6 +178,39 @@ class OrderExpiryTest(
     }
 
     @Test
+    fun `토스를 조회하는 사이 다른 요청이 그 결제를 끝냈으면 조회 결과를 적지 않고 주문도 취소하지 않는다`() {
+        for (approvedAtToss in listOf(true, false)) {
+            val placed = place()
+            overdue(placed)
+            val paymentKey = "pay_${UUID.randomUUID()}"
+            confirming(placed, paymentKey, minutesAgo = 0)
+            if (approvedAtToss) toss.approved(paymentKey, placed.tossOrderId, placed.amount)
+            toss.onLookUp(paymentKey) { payElsewhere(placed, paymentKey) }
+
+            expiry.expire(placed.orderId)
+
+            assertThat(status(placed)).isEqualTo("PAID")
+            assertThat(paymentStatus(paymentKey)).isEqualTo("DONE")
+            assertThat(stock(placed.product)).isEqualTo(9)
+        }
+    }
+
+    @Test
+    fun `거절된 승인을 조회하는 사이 다른 결제로 결제된 주문은 취소하지 않는다`() {
+        val placed = place()
+        overdue(placed)
+        val rejectedKey = "pay_${UUID.randomUUID()}"
+        confirming(placed, rejectedKey, minutesAgo = 0)
+        toss.onLookUp(rejectedKey) { jdbc.update("update orders set status = 'PAID', paid_at = now(), version = version + 1 where id = ?", placed.orderId) }
+
+        expiry.expire(placed.orderId)
+
+        assertThat(status(placed)).isEqualTo("PAID")
+        assertThat(paymentStatus(rejectedKey)).isEqualTo("REJECTED")
+        assertThat(stock(placed.product)).isEqualTo(9)
+    }
+
+    @Test
     fun `오래 남은 승인 시도는 토스에 조회해 승인됐으면 주문을 PAID로 적는다`() {
         val placed = place()
         val paymentKey = "pay_${UUID.randomUUID()}"
@@ -272,7 +307,7 @@ class OrderExpiryTest(
     }
 
     @Test
-    fun `뒤늦게 승인된 결제의 환불이 실패하면 다음 회차에 같은 토스 키로 다시 환불한다`() {
+    fun `뒤늦게 승인된 결제의 환불이 실패하면 다음 회차에 다시 환불한다`() {
         val placed = place()
         assertThat(mvc.post().uri("/api/v1/orders/{id}/cancel", placed.orderId).signedIn(placed.user).exchange()).hasStatus(HttpStatus.OK)
         val paymentKey = "pay_${UUID.randomUUID()}"
@@ -289,9 +324,25 @@ class OrderExpiryTest(
 
         assertThat(status(placed)).isEqualTo("CANCELLED")
         assertThat(paymentStatus(paymentKey)).isEqualTo("CANCELLED")
+        // 첫 키에는 토스가 앞의 5xx를 그대로 돌려준다. 취소되지 않은 것을 조회로 확인한 뒤 새 키로 환불한다.
         val refunds = toss.requestsFor(paymentKey).filter { it.path.endsWith("/cancel") }
-        assertThat(refunds.size).isGreaterThan(1)
-        assertThat(refunds.map { it.idempotencyKey }.toSet()).containsExactly(TossPayments.idempotencyKey("cancel", paymentKey))
+        assertThat(refunds.first().idempotencyKey).isEqualTo(TossPayments.idempotencyKey("cancel", paymentKey))
+        assertThat(refunds.map { it.idempotencyKey }.toSet()).hasSizeGreaterThan(1)
+    }
+
+    @Test
+    fun `멈춘 서버가 맡고 있는 주문은 조회와 정리 작업이 기다리지 않고 넘어가고, 풀린 뒤에 만료한다`() {
+        val placed = place()
+        overdue(placed)
+        jdbc.update("update orders set leased_until = now() + interval '1 hour' where id = ?", placed.orderId)
+
+        assertThat(mvc.get().uri("/api/v1/orders/{id}", placed.orderId).signedIn(placed.user).exchange()).hasStatus(HttpStatus.OK)
+        assertThatCode { expiry.run() }.doesNotThrowAnyException()
+        assertThat(status(placed)).isEqualTo("PENDING_PAYMENT")
+
+        jdbc.update("update orders set leased_until = now() where id = ?", placed.orderId)
+        expiry.run()
+        assertThat(status(placed)).isEqualTo("CANCELLED")
     }
 
     @Test
@@ -344,7 +395,7 @@ class OrderExpiryTest(
 
     @ParameterizedTest
     @ValueSource(strings = ["listOrders", "getOrder", "cancelOrder", "startPaymentCheckout", "confirmPayment"])
-    fun `만료 처리는 요청 트랜잭션 밖에서 하므로 토스를 조회하는 동안 커넥션을 하나만 쥔다`(api: String) {
+    fun `만료 처리는 토스를 조회하는 동안 커넥션을 쥐지 않는다`(api: String) {
         val placed = place()
         overdue(placed)
         val paymentKey = "pay_${UUID.randomUUID()}"
@@ -362,7 +413,7 @@ class OrderExpiryTest(
             else -> confirm(placed, "pay_${UUID.randomUUID()}")
         }
 
-        assertThat(held).containsExactly(1)
+        assertThat(held).containsExactly(0)
         assertThat(paymentStatus(paymentKey)).isIn("DONE", "CANCELLED")
     }
 
@@ -386,12 +437,12 @@ class OrderExpiryTest(
         expiry.settle(justStartedPayment)
         expiry.expire(UUID.randomUUID())
         expiry.settle(UUID.randomUUID())
-        expiry.refundUnused(UUID.randomUUID())
+        expiry.finishRefund(UUID.randomUUID())
         expiry.expire(pending.orderId)
         expiry.expire(paid.orderId)
         expiry.settle(donePayment)
-        expiry.refundUnused(donePayment)
-        expiry.refundUnused(rejectedPayment)
+        expiry.finishRefund(donePayment)
+        expiry.finishRefund(rejectedPayment)
 
         assertThat(listOf(status(pending), status(paid), status(rejected))).containsExactly("PENDING_PAYMENT", "PAID", "PENDING_PAYMENT")
         assertThat(paymentStatus(rejectedKey)).isEqualTo("REJECTED")
@@ -416,6 +467,12 @@ class OrderExpiryTest(
     private fun overdue(placed: Placed, minutes: Int = 1): OffsetDateTime {
         jdbc.update("update orders set payment_due_at = date_trunc('second', now()) - make_interval(mins => ?) where id = ?", minutes, placed.orderId)
         return jdbc.queryForObject("select payment_due_at from orders where id = ?", OffsetDateTime::class.java, placed.orderId)!!
+    }
+
+    /** 맡은 시간이 지난 사이 다른 요청이 [paymentKey]로 결제를 끝낸 상태를 만든다. */
+    private fun payElsewhere(placed: Placed, paymentKey: String) {
+        jdbc.update("update payments set status = 'DONE', method = '카드', approved_at = now(), version = version + 1 where payment_key = ?", paymentKey)
+        jdbc.update("update orders set status = 'PAID', paid_at = now(), version = version + 1 where id = ?", placed.orderId)
     }
 
     /** 응답을 받지 못한 승인 시도를 흉내 낸다. */
@@ -444,7 +501,8 @@ class OrderExpiryTest(
             beans.getBean(PaymentRepository::class.java),
             beans.getBean(OrderCanceller::class.java),
             beans.getBean(UnknownApprovals::class.java),
-            beans.getBean(TossPayments::class.java),
+            beans.getBean(Refunds::class.java),
+            beans.getBean(OrderLeases::class.java),
             beans.getBean(OrderProperties::class.java).copy(expiryBatchSize = 1),
             beans.getBean(Clock::class.java),
             transactionManager,

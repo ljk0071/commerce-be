@@ -26,7 +26,7 @@ import org.springframework.web.bind.annotation.RestController
 /**
  * 로그인한 사용자의 주문. 남의 주문은 404다.
  * 조회와 취소는 기한이 지난 결제 대기 주문을 먼저 만료한다(BACKEND_GUIDE "결제 기한 만료"). 만료는 토스를 조회할 수 있으므로 서비스의 트랜잭션이
- * 열리기 전에 여기서 부른다. 서비스 안에서 부르면 요청 트랜잭션의 커넥션을 쥔 채 만료 트랜잭션의 커넥션을 하나 더 잡는다.
+ * 열리기 전에 여기서 부른다. 트랜잭션 안에서는 주문을 맡을 수 없다(OrderLeases).
  */
 @RestController
 @RequestMapping(version = "v1", path = ["/api/{version}/orders"])
