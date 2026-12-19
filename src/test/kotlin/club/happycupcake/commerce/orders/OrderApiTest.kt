@@ -15,6 +15,7 @@ import java.time.OffsetDateTime
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.Callable
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import org.assertj.core.api.Assertions.assertThat
@@ -29,6 +30,7 @@ import org.springframework.http.MediaType
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.assertj.MockMvcTester
 import org.springframework.test.web.servlet.assertj.MvcTestResult
+import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.ErrorResponseException
 
 /** 주문 만들기와 조회. 규칙은 BACKEND_GUIDE "주문 생성과 Idempotency-Key", "재고 예약"을 따른다. */
@@ -41,6 +43,7 @@ class OrderApiTest(
     @Autowired private val users: TestUsers,
     @Autowired private val orderService: OrderService,
     @Autowired private val jdbc: JdbcTemplate,
+    @Autowired private val transactionTemplate: TransactionTemplate,
 ) {
 
     @Test
@@ -227,6 +230,26 @@ class OrderApiTest(
         assertThat(results.count { it == null }).isEqualTo(1)
         assertThat(results.filterNotNull()).singleElement().extracting { it.statusCode.value() }.isEqualTo(409)
         assertThat(stock(product)).isEqualTo(0)
+    }
+
+    @Test
+    fun `커넥션 풀보다 많은 주문이 한 상품에 몰려 오래 기다려도 모두 성공하고 그동안 조회도 된다`() {
+        val product = data.product(data.category(), stockQuantity = 100)
+        val buyers = (1..25).map { users.signUp().also { u -> putInCart(u, product, 1) } }
+        lateinit var orders: CompletableFuture<List<ErrorResponseException?>>
+
+        // 상품 행을 커넥션 대기 시간(2초)보다 오래 잠근다. 주문이 커넥션을 쥐고 줄을 서면 풀(20개)이 바닥난다.
+        transactionTemplate.executeWithoutResult {
+            jdbc.queryForList("select id from products where id = ? for update", product.id)
+            orders = CompletableFuture.supplyAsync {
+                concurrently(buyers.map { u -> { orderService.createOrder(u.userId, UUID.randomUUID(), REQUEST) } })
+            }
+            Thread.sleep(2_500)
+            assertThat(mvc.get().uri("/api/v1/products/{id}", product.id).exchange()).hasStatus(HttpStatus.OK)
+        }
+
+        assertThat(orders.join()).hasSize(25).containsOnlyNulls()
+        assertThat(stock(product)).isEqualTo(75)
     }
 
     @Test
