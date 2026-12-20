@@ -113,6 +113,8 @@ class AuthApiTest(
             assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("VALIDATION_FAILED")
             assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("email")
         }
+        assertThat(signup).bodyJson().extractingPath("$.errors[0].message").isEqualTo("길이는 1에서 254 사이여야 합니다.")
+        assertThat(login).bodyJson().extractingPath("$.errors[0].message").isEqualTo("길이는 1 이상이어야 합니다.")
     }
 
     @Test
