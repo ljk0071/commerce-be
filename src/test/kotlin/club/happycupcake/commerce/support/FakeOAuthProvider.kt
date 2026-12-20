@@ -30,7 +30,8 @@ import tools.jackson.databind.json.JsonMapper
 
 /**
  * Google, 네이버, Apple의 토큰과 사용자 정보 API를 흉내 내는 HTTP 서버. 동의 화면은 없다: 테스트가 [grant]로 인가 코드를 정해 두고 콜백을 직접 부른다.
- * - `POST /token`: 정해 둔 코드면 access token을, Google과 Apple에는 RS256 ID 토큰(nonce 포함)도 준다. 모르는 코드는 400 `invalid_grant`.
+ * - `POST /token`: 정해 둔 코드면 access token을, Google과 Apple에는 RS256 ID 토큰(nonce 포함)도 준다. 모르는 코드는 400 `invalid_grant`이고,
+ *   Google과 네이버는 client id와 secret도 본다(Google은 401 `invalid_client`). 네이버는 토큰 오류를 200과 `error`로 준다(실제 API로 확인).
  * - `GET /jwks`: ID 토큰 서명 키.
  * - `GET /userinfo`(Google), `GET /v1/nid/me`(네이버): access token의 사용자.
  * Apple 토큰 요청의 client_secret은 [APPLE_KEY]의 공개 키로 검증해 [Recorded.appleSecret]에 남긴다.
@@ -72,16 +73,17 @@ class FakeOAuthProvider : DisposableBean {
         val form = parseForm(String(exchange.requestBody.readAllBytes())).toMutableMap()
         // client_secret_basic(Google 기본)이면 client id는 Authorization 헤더에 있다.
         exchange.requestHeaders.getFirst("Authorization")?.takeIf { it.startsWith("Basic ") }?.let {
-            val (id, _) = String(Base64.getDecoder().decode(it.removePrefix("Basic "))).split(':', limit = 2)
+            val (id, secret) = String(Base64.getDecoder().decode(it.removePrefix("Basic "))).split(':', limit = 2)
             form.putIfAbsent("client_id", URLDecoder.decode(id, Charsets.UTF_8))
+            form.putIfAbsent("client_secret", URLDecoder.decode(secret, Charsets.UTF_8))
         }
         when {
             exchange.requestMethod == "POST" && path == "/token" -> token(exchange, form)
             path == "/jwks" -> respond(exchange, 200, JWKSet(signingKey.toPublicJWK()).toJSONObject())
-            path == "/userinfo" -> userInfo(exchange)?.let { (_, p) ->
+            path == "/userinfo" -> userInfo(exchange, mapOf("error" to "invalid_token"))?.let { (_, p) ->
                 respond(exchange, 200, mapOf("sub" to p.subject, "email" to p.email, "email_verified" to p.emailVerified, "name" to p.name))
             }
-            path == "/v1/nid/me" -> userInfo(exchange)?.let { (_, p) ->
+            path == "/v1/nid/me" -> userInfo(exchange, mapOf("resultcode" to "024", "message" to "Authentication failed"))?.let { (_, p) ->
                 val response = mapOf("id" to p.subject.takeIf { it != NAVER_NO_ID }, "email" to p.email, "name" to p.name)
                 respond(exchange, 200, mapOf("resultcode" to "00", "message" to "success") + if (p.subject == NAVER_NO_RESPONSE) emptyMap() else mapOf("response" to response))
             }
@@ -91,7 +93,16 @@ class FakeOAuthProvider : DisposableBean {
     }
 
     private fun token(exchange: HttpExchange, form: Map<String, String>) {
-        val grant = grants.remove(form["code"].orEmpty()) ?: return respond(exchange, 400, mapOf("error" to "invalid_grant"))
+        val naver = form["client_id"] == NAVER_CLIENT_ID
+        val trusted = SECRETS[form["client_id"]]?.let { it == form["client_secret"] } ?: (form["client_id"] == APPLE_CLIENT_ID)
+        val grant = if (trusted) grants.remove(form["code"].orEmpty()) else null
+        if (grant == null) {
+            return when {
+                naver -> respond(exchange, 200, mapOf("error" to "invalid_request", "error_description" to "no valid data in session"))
+                trusted -> respond(exchange, 400, mapOf("error" to "invalid_grant"))
+                else -> respond(exchange, 401, mapOf("error" to "invalid_client"))
+            }
+        }
         val accessToken = UUID.randomUUID().toString()
         tokens[accessToken] = grant
         val body = mutableMapOf<String, Any?>("access_token" to accessToken, "token_type" to "Bearer", "expires_in" to 3600)
@@ -117,11 +128,11 @@ class FakeOAuthProvider : DisposableBean {
         return SignedJWT(JWSHeader.Builder(JWSAlgorithm.RS256).keyID(signingKey.keyID).build(), claims).apply { sign(RSASSASigner(signingKey)) }.serialize()
     }
 
-    private fun userInfo(exchange: HttpExchange): Pair<String, Profile>? {
+    private fun userInfo(exchange: HttpExchange, invalidToken: Map<String, Any?>): Pair<String, Profile>? {
         val token = exchange.requestHeaders.getFirst("Authorization")?.removePrefix("Bearer ")
         val grant = token?.let(tokens::get)
         if (grant == null) {
-            respond(exchange, 401, mapOf("error" to "invalid_token"))
+            respond(exchange, 401, invalidToken)
             return null
         }
         return grant.provider to grant.profile
@@ -150,6 +161,9 @@ class FakeOAuthProvider : DisposableBean {
     companion object {
         const val GOOGLE_CLIENT_ID = "google-client-id"
         const val NAVER_CLIENT_ID = "naver-client-id"
+        const val GOOGLE_CLIENT_SECRET = "google-secret"
+        const val NAVER_CLIENT_SECRET = "naver-secret"
+        private val SECRETS = mapOf(GOOGLE_CLIENT_ID to GOOGLE_CLIENT_SECRET, NAVER_CLIENT_ID to NAVER_CLIENT_SECRET)
 
         /** 이 subject의 네이버 사용자 정보에는 `response`가 없다. */
         const val NAVER_NO_RESPONSE = "naver-no-response"
@@ -185,11 +199,11 @@ class FakeOAuthConfiguration {
                 registry.add("$client.provider.$id.token-uri") { "${provider.baseUrl}/token" }
             }
             registry.add("$client.registration.google.client-id") { FakeOAuthProvider.GOOGLE_CLIENT_ID }
-            registry.add("$client.registration.google.client-secret") { "google-secret" }
+            registry.add("$client.registration.google.client-secret") { FakeOAuthProvider.GOOGLE_CLIENT_SECRET }
             registry.add("$client.provider.google.jwk-set-uri") { "${provider.baseUrl}/jwks" }
             registry.add("$client.provider.google.user-info-uri") { "${provider.baseUrl}/userinfo" }
             registry.add("$client.registration.naver.client-id") { FakeOAuthProvider.NAVER_CLIENT_ID }
-            registry.add("$client.registration.naver.client-secret") { "naver-secret" }
+            registry.add("$client.registration.naver.client-secret") { FakeOAuthProvider.NAVER_CLIENT_SECRET }
             registry.add("$client.provider.naver.user-info-uri") { "${provider.baseUrl}/v1/nid/me" }
             registry.add("$client.registration.apple.client-id") { FakeOAuthProvider.APPLE_CLIENT_ID }
             registry.add("$client.provider.apple.jwk-set-uri") { "${provider.baseUrl}/jwks" }

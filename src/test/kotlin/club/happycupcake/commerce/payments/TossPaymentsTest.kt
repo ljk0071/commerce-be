@@ -62,13 +62,30 @@ class TossPaymentsTest(
     }
 
     @Test
-    fun `승인 응답을 받지 못한 뒤 다시 보낸 요청이 거절돼도 조회해 승인된 것을 확인한다`() {
-        val paymentKey = key("lost_")
+    fun `승인 응답을 받지 못하면 같은 키로 다시 보내 첫 응답을 받는다`() {
+        val paymentKey = key()
+        server.loseReply(paymentKey)
 
         val outcome = toss.confirm(paymentKey, "order-1", 1_000)
 
         assertThat(outcome).isInstanceOf(Outcome.Paid::class.java)
+        assertThat(server.requestsFor(paymentKey).map { it.method }).containsExactly("POST", "POST")
+    }
+
+    @Test
+    fun `거절 응답을 받지 못한 뒤 다시 보내 거절되면 조회해 승인되지 않은 것을 확인한다`() {
+        val paymentKey = key("fail_")
+        server.loseReply(paymentKey)
+
+        val outcome = toss.confirm(paymentKey, "order-1", 1_000)
+
+        assertThat(outcome).isEqualTo(Outcome.Rejected("ABORTED", "결제가 승인되지 않았습니다. 다시 결제해 주세요."))
         assertThat(server.requestsFor(paymentKey).map { it.method }).containsExactly("POST", "POST", "GET")
+    }
+
+    @Test
+    fun `토스가 발급하지 않은 paymentKey를 조회하면 거절이다`() {
+        assertThat(toss.lookUp(key(), "order-1", 1_000)).isEqualTo(Outcome.Rejected("NOT_FOUND_PAYMENT", "존재하지 않는 결제 정보 입니다."))
     }
 
     @Test
@@ -150,7 +167,8 @@ class TossPaymentsTest(
         assertThat(toss.cancel(busy, "테스트")).isEqualTo(Cancellation.UNKNOWN)
         assertThat(toss.cancel(slow, "테스트")).isEqualTo(Cancellation.UNKNOWN)
         assertThat(server.requestsFor(busy)).hasSize(4)
-        assertThat(server.requestsFor(slow)).hasSize(2)
+        // 첫 요청은 타임아웃이고, 다시 보낸 요청에는 아직 처리 중이라는 409가 온다.
+        assertThat(server.requestsFor(slow)).hasSize(5)
     }
 
     @Test

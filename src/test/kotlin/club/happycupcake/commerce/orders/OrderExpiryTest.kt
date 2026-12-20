@@ -151,11 +151,12 @@ class OrderExpiryTest(
     }
 
     @Test
-    fun `기한이 지났고 승인 중인 결제가 토스에 없으면 거절로 적고 주문을 취소한다`() {
+    fun `기한이 지났고 승인 중인 결제가 토스에서 만료됐으면 거절로 적고 주문을 취소한다`() {
         val placed = place()
         overdue(placed)
         val paymentKey = "pay_${UUID.randomUUID()}"
         confirming(placed, paymentKey, minutesAgo = 0)
+        toss.approved(paymentKey, placed.tossOrderId, placed.amount, status = "EXPIRED")
 
         expiry.run()
 
@@ -184,7 +185,7 @@ class OrderExpiryTest(
             overdue(placed)
             val paymentKey = "pay_${UUID.randomUUID()}"
             confirming(placed, paymentKey, minutesAgo = 0)
-            if (approvedAtToss) toss.approved(paymentKey, placed.tossOrderId, placed.amount)
+            toss.approved(paymentKey, placed.tossOrderId, placed.amount, status = if (approvedAtToss) "DONE" else "EXPIRED")
             toss.onLookUp(paymentKey) { payElsewhere(placed, paymentKey) }
 
             expiry.expire(placed.orderId)
@@ -201,6 +202,7 @@ class OrderExpiryTest(
         overdue(placed)
         val rejectedKey = "pay_${UUID.randomUUID()}"
         confirming(placed, rejectedKey, minutesAgo = 0)
+        toss.approved(rejectedKey, placed.tossOrderId, placed.amount, status = "EXPIRED")
         toss.onLookUp(rejectedKey) { jdbc.update("update orders set status = 'PAID', paid_at = now(), version = version + 1 where id = ?", placed.orderId) }
 
         expiry.expire(placed.orderId)
