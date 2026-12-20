@@ -195,9 +195,10 @@ class OrderRefundApiTest(
     }
 
     @Test
-    fun `결과를 모르는 승인이 토스에 없으면 거절로 적고 결제 대기 주문을 취소한다`() {
+    fun `결과를 모르는 승인이 토스에서 만료됐으면 거절로 적고 결제 대기 주문을 취소한다`() {
         val pending = pendingWithUnknownApproval("pay_")
         toss.recover(pending.paymentKey)
+        toss.approved(pending.paymentKey, pending.tossOrderId, pending.total, status = "EXPIRED")
 
         val result = cancel(pending.paid)
 

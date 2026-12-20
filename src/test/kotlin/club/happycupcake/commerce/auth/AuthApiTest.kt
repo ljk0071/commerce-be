@@ -104,6 +104,18 @@ class AuthApiTest(
     }
 
     @Test
+    fun `빈 이메일로는 가입도 로그인도 할 수 없다`() {
+        val signup = post("/api/v1/auth/signup", """{"email":"","password":"password123","name":"홍길동"}""", xsrfToken())
+        val login = login("", "password123", xsrfToken())
+
+        for (result in listOf(signup, login)) {
+            assertThat(result).hasStatus(HttpStatus.BAD_REQUEST)
+            assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("VALIDATION_FAILED")
+            assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("email")
+        }
+    }
+
+    @Test
     fun `공백만 있는 이름은 400 VALIDATION_FAILED이고 메시지에 정규식이 없다`() {
         for (name in listOf("   ", "\\t\\r\\n ")) {
             val result = post("/api/v1/auth/signup", """{"email":"${newEmail()}","password":"password123","name":"$name"}""", xsrfToken())

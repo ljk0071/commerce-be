@@ -1,12 +1,16 @@
 package club.happycupcake.commerce.auth
 
 object AuthConstraints {
+    object LoginRequest {
+        const val EMAIL_MIN_LENGTH = 1
+    }
     object OAuthTokenRequest {
         const val CODE_MIN_LENGTH = 1
         const val CODE_MAX_LENGTH = 200
         const val BINDING_PATTERN = "^[A-Za-z0-9_-]{43}$"
     }
     object SignupRequest {
+        const val EMAIL_MIN_LENGTH = 1
         const val EMAIL_MAX_LENGTH = 254
         const val PASSWORD_MIN_LENGTH = 8
         const val PASSWORD_MAX_LENGTH = 64

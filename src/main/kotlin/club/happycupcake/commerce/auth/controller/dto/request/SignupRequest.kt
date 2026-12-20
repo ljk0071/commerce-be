@@ -13,7 +13,10 @@ import jakarta.validation.constraints.Size
  */
 data class SignupRequest(
     @get:Email
-    @get:Size(max = AuthConstraints.SignupRequest.EMAIL_MAX_LENGTH)
+    @get:Size(
+        min = AuthConstraints.SignupRequest.EMAIL_MIN_LENGTH,
+        max = AuthConstraints.SignupRequest.EMAIL_MAX_LENGTH,
+    )
     @param:JsonProperty("email", required = true)
     @get:JsonProperty("email", required = true)
     val email: String,

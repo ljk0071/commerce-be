@@ -226,40 +226,46 @@ class PaymentApiTest(
     }
 
     @Test
-    fun `응답이 늦어 타임아웃이 나면 같은 키로 다시 보내고 조회해 승인된 것을 확인한다`() {
+    fun `타임아웃 뒤에도 토스가 승인을 처리 중이면 500이고, 승인이 끝난 뒤 같은 요청을 다시 보내면 PAID다`() {
         val placed = place()
         val paymentKey = "slow_${UUID.randomUUID()}"
 
+        assertThat(confirm(placed, paymentKey)).hasStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+        assertThat(paymentStatus(paymentKey)).isEqualTo("CONFIRMING")
+        while (tossApi.get(paymentKey).status == "IN_PROGRESS") Thread.sleep(50)
         val result = confirm(placed, paymentKey)
 
         assertThat(result).hasStatus(HttpStatus.OK)
         assertThat(result).bodyJson().extractingPath("$.status").isEqualTo("PAID")
         val confirms = toss.requestsFor(paymentKey).filter { it.path == "/v1/payments/confirm" }
-        assertThat(confirms).hasSize(2).extracting<String?> { it.idempotencyKey }.containsOnly(TossPayments.idempotencyKey("confirm", paymentKey))
-        assertThat(toss.requestsFor(paymentKey)).anyMatch { it.method == "GET" }
+        assertThat(confirms).hasSize(3).extracting<String?> { it.idempotencyKey }.containsOnly(TossPayments.idempotencyKey("confirm", paymentKey))
         assertThat(paymentStatus(paymentKey)).isEqualTo("DONE")
     }
 
     @Test
-    fun `승인 응답 본문이 중간에 끊겨도 조회해 승인된 것을 확인한다`() {
+    fun `승인 응답 본문이 중간에 끊기면 같은 키로 다시 보내 첫 응답을 받는다`() {
         val placed = place()
         val paymentKey = "truncated_${UUID.randomUUID()}"
 
         assertThat(confirm(placed, paymentKey)).hasStatus(HttpStatus.OK)
 
-        assertThat(toss.requestsFor(paymentKey)).anyMatch { it.method == "GET" }
+        assertThat(toss.requestsFor(paymentKey).map { it.method }).containsExactly("POST", "POST")
         assertThat(paymentStatus(paymentKey)).isEqualTo("DONE")
     }
 
     @Test
-    fun `토스 5xx 뒤 조회에 결제가 없으면 거절로 보고 주문은 결제 대기로 남는다`() {
+    fun `토스 5xx 뒤 조회한 결제가 아직 승인 전이면 다시 보내도 500이고, 토스에서 만료된 뒤 거절로 정리한다`() {
         val placed = place()
         val paymentKey = "down_${UUID.randomUUID()}"
 
-        val result = confirm(placed, paymentKey)
+        // 토스는 같은 키에 처음 5xx를 그대로 돌려준다.
+        repeat(2) { assertThat(confirm(placed, paymentKey)).hasStatus(HttpStatus.INTERNAL_SERVER_ERROR) }
+        assertThat(paymentStatus(paymentKey)).isEqualTo("CONFIRMING")
+        toss.approved(paymentKey, placed.tossOrderId, placed.amount, status = "EXPIRED")
+        jdbc.update("update payments set attempted_at = now() - interval '5 minutes' where payment_key = ?", paymentKey)
+        expiry.settle(jdbc.queryForObject("select id from payments where payment_key = ?", UUID::class.java, paymentKey)!!)
 
-        assertThat(result).hasStatus(HttpStatus.CONFLICT)
-        assertThat(result).bodyJson().extractingPath("$.tossCode").isEqualTo("NOT_FOUND_PAYMENT")
+        assertThat(paymentStatus(paymentKey)).isEqualTo("REJECTED")
         assertThat(get(placed)).bodyJson().extractingPath("$.status").isEqualTo("PENDING_PAYMENT")
     }
 

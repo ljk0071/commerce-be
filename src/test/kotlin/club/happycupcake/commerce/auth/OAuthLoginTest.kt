@@ -318,6 +318,14 @@ class OAuthLoginTest(
     }
 
     @Test
+    fun `네이버가 토큰 오류를 200으로 줘도 OAUTH_FAILED다`() {
+        val result = flow.callback(flow.start("naver"), "unknown-code")
+
+        assertThat(result.response.getHeader("Location")).isEqualTo("http://$FRONTEND_HOST/auth/oauth/callback?error=OAUTH_FAILED")
+        assertThat(provider.tokenRequestsFor("unknown-code")).isNotEmpty()
+    }
+
+    @Test
     fun `Apple의 form POST 콜백은 CSRF 토큰 없이 받고, state가 틀리면 OAUTH_FAILED다`() {
         val callback = flow.callback("apple", mapOf("code" to "not-a-real-code", "state" to "not-a-real-state"), cookie = null)
 

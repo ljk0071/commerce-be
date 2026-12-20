@@ -5,7 +5,7 @@ import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
-/** OTLP/HTTP 수신기 흉내. 받은 요청을 그대로 모으고 200으로 답한다. 본문은 protobuf라 문자열과 바이트가 들어 있는지만 본다. */
+/** OTLP/HTTP 수신기 흉내. 받은 요청을 그대로 모으고, 실제 수신기처럼 요청과 같은 Content-Type의 200으로 답한다(빈 본문은 모두 받았다는 protobuf 응답이다). 본문은 protobuf라 문자열과 바이트가 들어 있는지만 본다. */
 class FakeOtlpReceiver : AutoCloseable {
 
     class Received(val path: String, val authorization: String?, val body: ByteArray) {
@@ -24,6 +24,7 @@ class FakeOtlpReceiver : AutoCloseable {
         server.createContext("/") { exchange ->
             exchange.use {
                 received += Received(it.requestURI.path, it.requestHeaders.getFirst("Authorization"), it.requestBody.readAllBytes())
+                it.requestHeaders.getFirst("Content-Type")?.let { type -> it.responseHeaders.add("Content-Type", type) }
                 it.sendResponseHeaders(200, -1)
             }
         }
