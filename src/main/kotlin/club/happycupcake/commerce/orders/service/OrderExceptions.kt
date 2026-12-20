@@ -42,6 +42,14 @@ class OrderBusyException :
         null,
     )
 
+/** 503 INTERNAL_ERROR. 주문이 몰려 기다리는 시간 안에 차례가 오지 않았다. 아무것도 바뀌지 않았으므로 같은 Idempotency-Key로 다시 보내면 된다. */
+class OrdersOverloadedException :
+    ErrorResponseException(
+        HttpStatus.SERVICE_UNAVAILABLE,
+        ProblemDetails.of(HttpStatus.SERVICE_UNAVAILABLE, ErrorCode.INTERNAL_ERROR, "지금 주문이 몰리고 있습니다. 잠시 뒤 다시 주문해 주세요."),
+        null,
+    )
+
 /** 422 IDEMPOTENCY_KEY_REUSED. 같은 Idempotency-Key를 다른 요청에 썼다. */
 class IdempotencyKeyReusedException :
     ErrorResponseException(
