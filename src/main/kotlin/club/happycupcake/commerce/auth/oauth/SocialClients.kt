@@ -3,7 +3,10 @@ package club.happycupcake.commerce.auth.oauth
 import club.happycupcake.commerce.auth.controller.dto.response.OAuthProvider
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
+import java.net.URI
 import java.time.Duration
+import org.springframework.http.HttpStatusCode
+import org.springframework.http.MediaType
 import org.springframework.http.client.SimpleClientHttpRequestFactory
 import org.springframework.http.converter.FormHttpMessageConverter
 import org.springframework.security.core.Authentication
@@ -13,7 +16,6 @@ import org.springframework.security.oauth2.client.endpoint.OAuth2AuthorizationCo
 import org.springframework.security.oauth2.client.endpoint.RestClientAuthorizationCodeTokenResponseClient
 import org.springframework.security.oauth2.client.http.OAuth2ErrorResponseErrorHandler
 import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserService
-import org.springframework.security.oauth2.client.userinfo.DefaultOAuth2UserService
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserRequest
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserService
 import org.springframework.security.oauth2.client.web.OAuth2AuthorizedClientRepository
@@ -24,7 +26,8 @@ import org.springframework.security.oauth2.core.http.converter.OAuth2AccessToken
 import org.springframework.security.oauth2.core.user.DefaultOAuth2User
 import org.springframework.security.oauth2.core.user.OAuth2User
 import org.springframework.web.client.RestClient
-import org.springframework.web.client.RestTemplate
+import org.springframework.web.client.RestClientException
+import org.springframework.web.client.body
 
 /** 제공자 API(토큰, 사용자 정보) 요청의 타임아웃. 기본값은 무한이라 제공자가 멈추면 콜백 요청도 멈춘다. */
 private fun requestFactory() =
@@ -39,13 +42,15 @@ private fun requestFactory() =
  */
 class SocialTokenResponseClient(appleClientSecret: AppleClientSecret) : OAuth2AccessTokenResponseClient<OAuth2AuthorizationCodeGrantRequest> {
 
+    private val errorHandler = OAuth2ErrorResponseErrorHandler()
+
     private val restClient =
         RestClient.builder()
             .requestFactory(requestFactory())
             .configureMessageConverters {
                 it.registerDefaults().addCustomConverter(FormHttpMessageConverter()).addCustomConverter(OAuth2AccessTokenResponseHttpMessageConverter())
             }
-            .defaultStatusHandler(OAuth2ErrorResponseErrorHandler())
+            .defaultStatusHandler(HttpStatusCode::isError) { request, response -> errorHandler.handleError(request.uri, request.method, response) }
             .build()
 
     private val default = RestClientAuthorizationCodeTokenResponseClient().apply { setRestClient(restClient) }
@@ -71,17 +76,20 @@ class SocialTokenResponseClient(appleClientSecret: AppleClientSecret) : OAuth2Ac
 /**
  * OIDC가 아닌 제공자(네이버)의 사용자 정보. 네이버는 `{"resultcode":"00","response":{"id":...}}` 모양이라
  * `user-name-attribute=response`로 받은 뒤 `response` 안의 값을 속성으로, `id`를 이름으로 쓴다(BACKEND_GUIDE "등록 정보").
+ * Spring Security의 `DefaultOAuth2UserService`는 제거 예정인 `RestTemplate`만 받아서 [RestClient]로 직접 요청한다.
  */
 class SocialUserService : OAuth2UserService<OAuth2UserRequest, OAuth2User> {
 
-    private val delegate = DefaultOAuth2UserService().apply { setRestOperations(userInfoRestTemplate()) }
+    private val restClient = RestClient.builder().requestFactory(requestFactory()).build()
 
     override fun loadUser(userRequest: OAuth2UserRequest): OAuth2User {
+        val userInfo = userRequest.clientRegistration.providerDetails.userInfoEndpoint
         val user =
             try {
-                delegate.loadUser(userRequest)
+                // 권한은 쓰지 않는다. 로그인한 회원의 권한은 UserPrincipal이 정한다.
+                DefaultOAuth2User(emptyList(), attributes(userInfo.uri!!, userRequest.accessToken.tokenValue), userInfo.userNameAttributeName!!)
             } catch (e: IllegalArgumentException) {
-                // 이름 속성(네이버는 response)이 없으면 DefaultOAuth2User가 IllegalArgumentException을 던진다. 그대로 두면 500이다.
+                // 이름 속성(네이버는 response)이나 본문이 없으면 DefaultOAuth2User가 IllegalArgumentException을 던진다. 그대로 두면 500이다.
                 throw OAuth2AuthenticationException(OAuth2Error("invalid_user_info_response", "사용자 정보에 이름 속성이 없다", null), e)
             }
         if (userRequest.clientRegistration.registrationId != OAuthProvider.naver.value) return user
@@ -91,11 +99,16 @@ class SocialUserService : OAuth2UserService<OAuth2UserRequest, OAuth2User> {
         return DefaultOAuth2User(user.authorities, response, "id")
     }
 
+    private fun attributes(uri: String, accessToken: String): Map<String, Any> =
+        try {
+            restClient.get().uri(URI(uri)).accept(MediaType.APPLICATION_JSON).headers { it.setBearerAuth(accessToken) }.retrieve().body<Map<String, Any>>().orEmpty()
+        } catch (e: RestClientException) {
+            throw OAuth2AuthenticationException(OAuth2Error("invalid_user_info_response", "사용자 정보 요청이 실패했다: ${e.message}", null), e)
+        }
+
     companion object {
         /** OIDC 제공자(Google)의 사용자 정보 요청도 같은 타임아웃을 쓴다. */
         fun oidc(): OidcUserService = OidcUserService().apply { setOauth2UserService(SocialUserService()) }
-
-        private fun userInfoRestTemplate() = RestTemplate(requestFactory()).apply { errorHandler = OAuth2ErrorResponseErrorHandler() }
     }
 }
 
