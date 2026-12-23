@@ -46,6 +46,11 @@ spring:
         base-url: https://api.tosspayments.com
         connect-timeout: 3s
         read-timeout: 10s
+      # 사람인지 확인(HumanCheck). 답을 기다리는 동안 메일 요청이 멈춰 있으므로 짧게 둔다.
+      turnstile:
+        base-url: https://challenges.cloudflare.com
+        connect-timeout: 3s
+        read-timeout: 5s
 
   # 가입 확인과 비밀번호 재설정 메일(AccountEmails). 기본값은 Resend의 SMTP이고 API 키는 환경 변수로만 받는다. 키가 없으면 메일을 보낼 때 500이다.
   mail:
@@ -176,14 +181,16 @@ bucket4j:
           - capacity: 10
             time: 10
             unit: minutes
-    # 메일을 보내는 두 API(AuthController)의 IP별 제한. 이메일을 바꿔 가며 계속 보내지 못하게 각각 같은 IP로 10번까지 이어서 받고, 6분에 1번씩 다시 생긴다.
+    # 메일을 보내는 두 API(AuthController)의 IP별 제한. 이메일을 바꿔 가며 계속 보내지 못하게 각각 같은 IP로 20번까지 이어서 받고, 3분에 1번씩 다시 생긴다.
+    # 통신사망이나 회사에서는 여러 사람이 IP 하나를 같이 쓴다. 넘어도 사람인지 확인하면(HumanCheck) 세지 않고 받는다.
     # IP는 프론트엔드가 X-Forwarded-For로 보낸 접속자 주소다(server.request.header.forwarded). 로컬과 테스트는 모두 같은 IP라 application-local.yaml에서 늘린다.
     - name: mail-per-ip
       cache-name: mail-per-ip
       rate-limit:
         cache-key: 'T(club.happycupcake.commerce.config.ClientNetwork).of(#request.remoteAddr)'
+        skip-condition: '@humanCheck.passed(#body.humanCheckToken)'
         bandwidths:
-          - capacity: ${commerce.account-mail.hourly-limit-per-ip:10}
+          - capacity: ${commerce.account-mail.hourly-limit-per-ip:20}
             time: 1
             unit: hours
     # 가입 확인 메일과 비밀번호 재설정 메일(AccountEmails의 @RateLimiting). 남의 메일함을 채우지 못하게 각각 같은 이메일로 3번까지 이어서 보내고, 200초에 1번씩 다시 생긴다.
@@ -221,6 +228,11 @@ commerce:
 toss:
   client-key: ${TOSS_CLIENT_KEY:}
   secret-key: ${TOSS_SECRET_KEY:}
+
+# Cloudflare Turnstile 위젯의 키(HumanCheck). 값은 환경 변수로만 받는다. 없으면 IP별 제한을 넘은 메일 요청은 확인 없이 429다.
+turnstile:
+  site-key: ${TURNSTILE_SITE_KEY:}
+  secret-key: ${TURNSTILE_SECRET_KEY:}
 
 # 메트릭, 트레이스, 로그를 OTLP(http/protobuf)로 보낸다(docs/observability.md). 기본은 꺼져 있다.
 # 주소와 인증 헤더는 OpenTelemetry 표준 환경 변수로만 받는다. Boot 4.2가 이 변수들을 아래 속성으로 옮긴다

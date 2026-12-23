@@ -2,9 +2,14 @@ package club.happycupcake.commerce.common.error
 
 import club.happycupcake.commerce.common.controller.dto.response.ErrorCode
 import club.happycupcake.commerce.common.controller.dto.response.FieldError
+import club.happycupcake.commerce.common.turnstile.HumanCheck
+import club.happycupcake.commerce.common.turnstile.TurnstileApi
+import club.happycupcake.commerce.common.turnstile.TurnstileProperties
+import com.giffing.bucket4j.spring.boot.starter.context.RateLimitException
 import java.beans.PropertyChangeEvent
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito
 import org.springframework.beans.TypeMismatchException
 import org.springframework.context.support.DefaultMessageSourceResolvable
 import org.springframework.core.DefaultParameterNameDiscoverer
@@ -40,7 +45,7 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 class GlobalExceptionHandlerTest {
 
     /** [handleExceptionInternal]은 protected라 열어서 부른다. */
-    private class Handler : GlobalExceptionHandler() {
+    private class Handler : GlobalExceptionHandler(HumanCheck(Mockito.mock(TurnstileApi::class.java), TurnstileProperties())) {
         fun internal(ex: Exception, body: Any?, status: HttpStatusCode): ResponseEntity<Any>? = handleExceptionInternal(ex, body, HttpHeaders(), status, request())
     }
 
@@ -57,6 +62,13 @@ class GlobalExceptionHandlerTest {
 
     private val handler = Handler()
     private val method = Endpoint::class.java.declaredMethods.single { it.name == "handle" }
+
+    @Test
+    fun `Turnstile 키가 없으면 IP별 제한도 기다리게 한다`() {
+        val response = handler.handleRateLimit(RateLimitException(1, 0, "mail-per-ip", ""))
+
+        assertThat(response.body!!.properties).isEqualTo(mapOf("code" to ErrorCode.TOO_MANY_REQUESTS))
+    }
 
     @Test
     fun `본문 검증 오류에 기본 메시지가 없으면 공통 문구를 쓴다`() {

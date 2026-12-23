@@ -2,9 +2,13 @@ package club.happycupcake.commerce.common.error
 
 import club.happycupcake.commerce.TestcontainersConfiguration
 import club.happycupcake.commerce.common.UuidV7
+import club.happycupcake.commerce.common.turnstile.HumanCheck
+import club.happycupcake.commerce.common.turnstile.TurnstileApi
+import club.happycupcake.commerce.common.turnstile.TurnstileProperties
 import jakarta.servlet.http.Cookie
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
@@ -77,7 +81,7 @@ class ApiErrorResponseTest(@Autowired private val mvc: MockMvcTester) {
 
     @Test
     fun `낙관적 잠금 실패는 409 CONFLICT다`() {
-        val response = GlobalExceptionHandler().handleOptimisticLocking(ObjectOptimisticLockingFailureException(Any::class.java, 1L))
+        val response = GlobalExceptionHandler(HumanCheck(Mockito.mock(TurnstileApi::class.java), TurnstileProperties())).handleOptimisticLocking(ObjectOptimisticLockingFailureException(Any::class.java, 1L))
 
         assertThat(response.statusCode).isEqualTo(HttpStatus.CONFLICT)
         assertThat(response.body?.properties?.get("code").toString()).isEqualTo("CONFLICT")
