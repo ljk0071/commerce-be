@@ -47,7 +47,7 @@ spring:
         connect-timeout: 3s
         read-timeout: 10s
 
-  # 가입 확인 메일(SignupEmails). 기본값은 Resend의 SMTP이고 API 키는 환경 변수로만 받는다. 키가 없으면 메일을 보낼 때 500이다.
+  # 가입 확인과 비밀번호 재설정 메일(AccountEmails). 기본값은 Resend의 SMTP이고 API 키는 환경 변수로만 받는다. 키가 없으면 메일을 보낼 때 500이다.
   mail:
     host: ${MAIL_HOST:smtp.resend.com}
     port: ${MAIL_PORT:587}
@@ -176,9 +176,17 @@ bucket4j:
           - capacity: 10
             time: 10
             unit: minutes
-    # 가입 확인 메일(SignupEmails.send의 @RateLimiting). 남의 메일함을 채우지 못하게 같은 이메일로 3번까지 이어서 보내고, 200초에 1번씩 다시 생긴다.
+    # 가입 확인 메일과 비밀번호 재설정 메일(AccountEmails의 @RateLimiting). 남의 메일함을 채우지 못하게 각각 같은 이메일로 3번까지 이어서 보내고, 200초에 1번씩 다시 생긴다.
     - name: signup-email
       cache-name: signup-email
+      rate-limit:
+        cache-key: 'T(org.springframework.util.DigestUtils).md5DigestAsHex(#email.toLowerCase().getBytes())'
+        bandwidths:
+          - capacity: 3
+            time: 10
+            unit: minutes
+    - name: password-reset-email
+      cache-name: password-reset-email
       rate-limit:
         cache-key: 'T(org.springframework.util.DigestUtils).md5DigestAsHex(#email.toLowerCase().getBytes())'
         bandwidths:
@@ -188,10 +196,10 @@ bucket4j:
 
 # Apple client_secret(ES256 JWT)을 만들 키. .p8 파일 내용은 환경 변수로만 받는다.
 commerce:
-  # 가입 확인 메일의 보내는 주소와 링크. 링크를 요청 헤더(X-Forwarded-Host)로 만들면 공격자가 자기 주소가 든 메일을 보내게 할 수 있어 설정으로만 정한다.
-  signup:
-    mail-from: ${MAIL_FROM:no-reply@cheotmadi.app}
-    url: ${SIGNUP_URL:http://localhost:3000/signup}
+  # 가입 확인과 비밀번호 재설정 메일의 보내는 주소와, 링크가 여는 프론트엔드의 origin. 링크를 요청 헤더(X-Forwarded-Host)로 만들면 공격자가 자기 주소가 든 메일을 보내게 할 수 있어 설정으로만 정한다.
+  account-mail:
+    from: ${MAIL_FROM:no-reply@cheotmadi.app}
+    frontend-url: ${FRONTEND_URL:http://localhost:3000}
   oauth:
     apple:
       team-id: ${APPLE_TEAM_ID:}

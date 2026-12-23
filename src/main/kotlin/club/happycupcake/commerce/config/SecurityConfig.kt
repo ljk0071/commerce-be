@@ -153,6 +153,8 @@ class SecurityConfig {
                 authorize(HttpMethod.POST, "/api/*/auth/signup", permitAll)
                 authorize(HttpMethod.POST, "/api/*/auth/login", permitAll)
                 authorize(HttpMethod.POST, "/api/*/auth/oauth/token", permitAll)
+                authorize(HttpMethod.POST, "/api/*/auth/password-reset/email", permitAll)
+                authorize(HttpMethod.POST, "/api/*/auth/password-reset", permitAll)
                 authorize(HttpMethod.GET, "/oauth2/authorization/*", permitAll)
                 authorize("/login/oauth2/code/*", permitAll)
                 authorize(HttpMethod.GET, "/api/*/categories", permitAll)
@@ -196,7 +198,7 @@ class SecurityConfig {
         return ProviderManager(provider)
     }
 
-    /** 가입 확인 메일([club.happycupcake.commerce.auth.service.SignupEmails])의 토큰. PostgreSQL의 `one_time_tokens`에 둔다. */
+    /** 가입과 비밀번호 재설정 메일([club.happycupcake.commerce.auth.service.AccountEmails])의 토큰. PostgreSQL의 `one_time_tokens`에 둔다. */
     @Bean
     fun oneTimeTokenService(jdbc: JdbcOperations, clock: Clock): OneTimeTokenService = JdbcOneTimeTokenService(jdbc).apply { setClock(clock) }
 }

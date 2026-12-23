@@ -3,9 +3,10 @@ package club.happycupcake.commerce.auth
 import club.happycupcake.commerce.TestcontainersConfiguration
 import club.happycupcake.commerce.auth.domain.User
 import club.happycupcake.commerce.auth.domain.UserRepository
+import club.happycupcake.commerce.auth.service.AccountEmails
 import club.happycupcake.commerce.auth.service.AuthService
+import club.happycupcake.commerce.auth.service.EmailTokenPurpose
 import club.happycupcake.commerce.auth.service.EmailTakenException
-import club.happycupcake.commerce.auth.service.SignupEmails
 import com.icegreen.greenmail.util.GreenMail
 import jakarta.servlet.http.Cookie
 import java.time.Clock
@@ -23,8 +24,6 @@ import org.springframework.context.annotation.Import
 import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
-import org.springframework.security.authentication.ott.GenerateOneTimeTokenRequest
-import org.springframework.security.authentication.ott.OneTimeTokenService
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.session.Session
 import org.springframework.session.SessionRepository
@@ -40,8 +39,7 @@ class AuthApiTest(
     @Autowired private val userRepository: UserRepository,
     @Autowired private val passwordEncoder: PasswordEncoder,
     @Autowired private val redis: StringRedisTemplate,
-    @Autowired private val signupEmails: SignupEmails,
-    @Autowired private val oneTimeTokens: OneTimeTokenService,
+    @Autowired private val accountEmails: AccountEmails,
     @Autowired private val mailServer: GreenMail,
     @Autowired sessionRepository: SessionRepository<*>,
 ) {
@@ -81,7 +79,7 @@ class AuthApiTest(
 
         assertThat(requested).hasStatus(HttpStatus.ACCEPTED)
         assertThat(userRepository.existsByEmail(email)).isFalse()
-        val mail = mailServer.receivedMessages.single { it.allRecipients.single().toString().equals(email, ignoreCase = true) }
+        val mail = mailsTo(email).single()
         assertThat(mail.subject).isEqualTo("가입을 계속해 주세요")
         val text = mail.content.toString()
         // 링크의 주소는 요청 헤더로 바꿀 수 없다.
@@ -94,13 +92,13 @@ class AuthApiTest(
     }
 
     @Test
-    fun `이미 썼거나, 만료됐거나, 없는 토큰으로 가입하면 400 SIGNUP_TOKEN_INVALID다`() {
+    fun `이미 썼거나, 만료됐거나, 비밀번호 재설정용이거나, 없는 토큰으로 가입하면 400 SIGNUP_TOKEN_INVALID다`() {
         val used = signupToken()
-        val expired = oneTimeTokens.generate(GenerateOneTimeTokenRequest(newEmail(), Duration.ofNanos(1))).tokenValue
+        val expired = accountEmails.issue(EmailTokenPurpose.SIGNUP, newEmail(), Duration.ofNanos(1))
         assertThat(post("/api/v1/auth/signup", """{"token":"$used","password":"password123","name":"홍길동"}""", xsrfToken()))
             .hasStatus(HttpStatus.CREATED)
 
-        for (token in listOf(used, expired, UUID.randomUUID().toString(), "")) {
+        for (token in listOf(used, expired, resetToken(newEmail()), UUID.randomUUID().toString(), "")) {
             val result = post("/api/v1/auth/signup", """{"token":"$token","password":"password123","name":"홍길동"}""", xsrfToken())
 
             assertThat(result).hasStatus(HttpStatus.BAD_REQUEST)
@@ -128,7 +126,7 @@ class AuthApiTest(
         assertThat(limited).hasStatus(HttpStatus.TOO_MANY_REQUESTS)
         assertThat(limited).bodyJson().extractingPath("$.code").isEqualTo("TOO_MANY_REQUESTS")
         assertThat(limited.response.getHeader("Retry-After")!!.toInt()).isBetween(1, 200)
-        assertThat(mailServer.receivedMessages.filter { it.allRecipients.single().toString().equals(email, ignoreCase = true) }).hasSize(3)
+        assertThat(mailsTo(email)).hasSize(3)
         assertThat(request(newEmail())).hasStatus(HttpStatus.ACCEPTED)
     }
 
@@ -142,18 +140,120 @@ class AuthApiTest(
     }
 
     @Test
-    fun `가입한 이메일로 다시 가입하면 409 EMAIL_TAKEN이다`() {
+    fun `가입한 이메일로 확인 메일을 요청해도 응답은 새 이메일과 같고, 가입했다는 사실은 메일로만 알린다`() {
+        val email = newEmail()
+        saveMember(email, "password123")
+        val request = { address: String -> post("/api/v1/auth/signup/email", """{"email":"$address"}""", xsrfToken()) }
+
+        val taken = request(email.uppercase())
+        val new = request(newEmail())
+
+        for (result in listOf(taken, new)) {
+            assertThat(result).hasStatus(HttpStatus.ACCEPTED)
+            assertThat(result).body().isEmpty()
+        }
+        val mail = mailsTo(email).single()
+        assertThat(mail.subject).isEqualTo("이미 가입한 이메일입니다")
+        assertThat(mail.content.toString()).contains("http://localhost:3000/login").doesNotContain("token=")
+    }
+
+    @Test
+    fun `확인 메일을 받은 뒤 같은 이메일로 먼저 가입했으면 409 EMAIL_TAKEN이다`() {
         val email = newEmail()
         saveMember(email, "password123")
 
-        val requested = post("/api/v1/auth/signup/email", """{"email":"${email.uppercase()}"}""", xsrfToken())
-        // 메일을 받은 뒤에 같은 이메일로 먼저 가입한 경우
-        val signedUp = post("/api/v1/auth/signup", """{"token":"${signupToken(email)}","password":"password123","name":"홍길동"}""", xsrfToken())
+        val result = post("/api/v1/auth/signup", """{"token":"${signupToken(email)}","password":"password123","name":"홍길동"}""", xsrfToken())
 
-        for (result in listOf(requested, signedUp)) {
-            assertThat(result).hasStatus(HttpStatus.CONFLICT)
-            assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("EMAIL_TAKEN")
+        assertThat(result).hasStatus(HttpStatus.CONFLICT)
+        assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("EMAIL_TAKEN")
+    }
+
+    @Test
+    fun `재설정 메일의 링크로 비밀번호를 바꾸면 기존 세션이 끝나고 새 비밀번호로만 로그인된다`() {
+        val email = newEmail()
+        saveMember(email, "password123")
+        val session = login(email, "password123", xsrfToken()).lastCookie("SESSION")
+        assertThat(post("/api/v1/auth/password-reset/email", """{"email":"${email.uppercase()}"}""", xsrfToken())).hasStatus(HttpStatus.ACCEPTED)
+        val text = mailsTo(email).single().content.toString()
+        assertThat(text).contains("http://localhost:3000/password-reset?token=")
+        val token = text.substringAfter("?token=").lineSequence().first().trim()
+
+        val reset = resetPassword(token, "new-password123")
+
+        assertThat(reset).hasStatus(HttpStatus.NO_CONTENT)
+        assertThat(reset).cookies().doesNotContainCookie("SESSION")
+        assertThat(mvc.get().uri("/api/v1/me").cookie(session).exchange()).hasStatus(HttpStatus.UNAUTHORIZED)
+        assertThat(login(email, "password123", xsrfToken())).hasStatus(HttpStatus.UNAUTHORIZED)
+        assertThat(login(email, "new-password123", xsrfToken())).hasStatus2xxSuccessful()
+    }
+
+    @Test
+    fun `이미 썼거나, 만료됐거나, 가입용이거나, 없는 토큰으로는 비밀번호를 바꿀 수 없고 400 PASSWORD_RESET_TOKEN_INVALID다`() {
+        val email = newEmail()
+        saveMember(email, "password123")
+        val used = resetToken(email)
+        assertThat(resetPassword(used, "password123")).hasStatus(HttpStatus.NO_CONTENT)
+        val expired = accountEmails.issue(EmailTokenPurpose.PASSWORD_RESET, email, Duration.ofNanos(1))
+
+        for (token in listOf(used, expired, signupToken(email), UUID.randomUUID().toString(), "")) {
+            val result = resetPassword(token, "new-password123")
+
+            assertThat(result).hasStatus(HttpStatus.BAD_REQUEST)
+            assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("PASSWORD_RESET_TOKEN_INVALID")
         }
+        assertThat(login(email, "password123", xsrfToken())).hasStatus2xxSuccessful()
+    }
+
+    @Test
+    fun `가입하지 않은 이메일과 소셜 회원에게는 응답은 같게 하고 링크 대신 안내를 메일로 보낸다`() {
+        val unknown = newEmail()
+        val social = newEmail()
+        userRepository.saveAndFlush(User(email = social, name = "소셜"))
+
+        for ((email, subject) in listOf(unknown to "가입하지 않은 이메일입니다", social to "소셜 로그인으로 가입한 계정입니다")) {
+            val result = post("/api/v1/auth/password-reset/email", """{"email":"$email"}""", xsrfToken())
+
+            assertThat(result).hasStatus(HttpStatus.ACCEPTED)
+            assertThat(result).body().isEmpty()
+            val mail = mailsTo(email).single()
+            assertThat(mail.subject).isEqualTo(subject)
+            assertThat(mail.content.toString()).doesNotContain("token=")
+        }
+    }
+
+    @Test
+    fun `재설정 메일을 받은 뒤 탈퇴했거나 소셜 로그인으로 다시 가입했으면 비밀번호를 정할 수 없다`() {
+        val withdrawn = newEmail()
+        val social = newEmail()
+        userRepository.saveAndFlush(User(email = social, name = "소셜"))
+
+        for (email in listOf(withdrawn, social)) {
+            assertThat(resetPassword(resetToken(email), "new-password123")).hasStatus(HttpStatus.BAD_REQUEST)
+        }
+        assertThat(userRepository.findByEmail(social)!!.passwordHash).isNull()
+    }
+
+    @Test
+    fun `새 비밀번호가 너무 길어 바꾸지 못하면 토큰은 남아 다시 쓸 수 있다`() {
+        val email = newEmail()
+        saveMember(email, "password123")
+        val token = resetToken(email)
+
+        val tooLong = resetPassword(token, "가".repeat(25))
+
+        assertThat(tooLong).hasStatus(HttpStatus.BAD_REQUEST)
+        assertThat(tooLong).bodyJson().extractingPath("$.code").isEqualTo("VALIDATION_FAILED")
+        assertThat(resetPassword(token, "new-password123")).hasStatus(HttpStatus.NO_CONTENT)
+    }
+
+    @Test
+    fun `재설정 메일은 가입 확인 메일과 따로 세어 네 번째에 429다`() {
+        val email = newEmail()
+        val request = { uri: String -> post("/api/v1/auth/$uri", """{"email":"$email"}""", xsrfToken()) }
+        repeat(3) { assertThat(request("password-reset/email")).hasStatus(HttpStatus.ACCEPTED) }
+
+        assertThat(request("password-reset/email")).hasStatus(HttpStatus.TOO_MANY_REQUESTS)
+        assertThat(request("signup/email")).hasStatus(HttpStatus.ACCEPTED)
     }
 
     @Test
@@ -164,7 +264,7 @@ class AuthApiTest(
             object : UserRepository by userRepository {
                 override fun existsByEmail(email: String): Boolean = false.also { saveMember(email, "password123") }
             }
-        val authService = AuthService(raceRepository, signupEmails, passwordEncoder, Clock.systemUTC())
+        val authService = AuthService(raceRepository, accountEmails, passwordEncoder, Clock.systemUTC())
 
         assertThatThrownBy { authService.signup(token = signupToken(email), password = "password123", name = "홍길동") }
             .isInstanceOf(EmailTakenException::class.java)
@@ -329,8 +429,14 @@ class AuthApiTest(
     private fun newEmail() = "member-${UUID.randomUUID()}@example.com"
 
     /** 메일로 보내는 것과 같은 토큰 */
-    private fun signupToken(email: String = newEmail()): String =
-        requireNotNull(oneTimeTokens.generate(GenerateOneTimeTokenRequest(email)).tokenValue)
+    private fun signupToken(email: String = newEmail()): String = accountEmails.issue(EmailTokenPurpose.SIGNUP, email)
+
+    private fun resetToken(email: String): String = accountEmails.issue(EmailTokenPurpose.PASSWORD_RESET, email)
+
+    private fun resetPassword(token: String, password: String) =
+        post("/api/v1/auth/password-reset", """{"token":"$token","password":"$password"}""", xsrfToken())
+
+    private fun mailsTo(email: String) = mailServer.receivedMessages.filter { it.allRecipients.single().toString().equals(email, ignoreCase = true) }
 
     private fun saveMember(email: String, password: String): User =
         userRepository.saveAndFlush(

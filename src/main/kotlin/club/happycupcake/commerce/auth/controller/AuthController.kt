@@ -2,6 +2,8 @@ package club.happycupcake.commerce.auth.controller
 
 import club.happycupcake.commerce.auth.controller.dto.request.LoginRequest
 import club.happycupcake.commerce.auth.controller.dto.request.OAuthTokenRequest
+import club.happycupcake.commerce.auth.controller.dto.request.PasswordResetEmailRequest
+import club.happycupcake.commerce.auth.controller.dto.request.PasswordResetRequest
 import club.happycupcake.commerce.auth.controller.dto.request.SignupEmailRequest
 import club.happycupcake.commerce.auth.controller.dto.request.SignupRequest
 import club.happycupcake.commerce.auth.oauth.OAuthLoginCodes
@@ -12,7 +14,7 @@ import club.happycupcake.commerce.auth.domain.User
 import club.happycupcake.commerce.auth.security.LoginSession
 import club.happycupcake.commerce.auth.security.UserPrincipal
 import club.happycupcake.commerce.auth.service.AuthService
-import club.happycupcake.commerce.auth.service.SignupEmails
+import club.happycupcake.commerce.auth.service.AccountEmails
 import club.happycupcake.commerce.common.error.ProblemDetails
 import com.giffing.bucket4j.spring.boot.starter.context.RateLimiting
 import jakarta.servlet.http.HttpServletRequest
@@ -39,7 +41,7 @@ import org.springframework.web.bind.annotation.RestController
 class AuthController(
     private val authService: AuthService,
     private val authenticationManager: AuthenticationManager,
-    private val signupEmails: SignupEmails,
+    private val accountEmails: AccountEmails,
     private val loginSession: LoginSession,
     private val oauthLoginCodes: OAuthLoginCodes,
 ) {
@@ -47,7 +49,7 @@ class AuthController(
     /** 가입하려는 이메일로 확인 링크를 보낸다. 회원은 [signup]에서 만든다. */
     @PostMapping("/auth/signup/email")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    fun requestSignupEmail(@Valid @RequestBody body: SignupEmailRequest) = signupEmails.send(body.email)
+    fun requestSignupEmail(@Valid @RequestBody body: SignupEmailRequest) = accountEmails.sendSignup(body.email)
 
     /** 확인 메일의 토큰으로 가입하고 바로 로그인한다. */
     @PostMapping("/auth/signup")
@@ -89,6 +91,16 @@ class AuthController(
         loginSession.start(UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.authorities), request, response)
         return AuthResponse(user.toResponse())
     }
+
+    /** 비밀번호를 다시 정할 링크를 보낸다. */
+    @PostMapping("/auth/password-reset/email")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    fun requestPasswordResetEmail(@Valid @RequestBody body: PasswordResetEmailRequest) = accountEmails.sendPasswordReset(body.email)
+
+    /** 재설정 메일의 토큰으로 비밀번호를 바꾼다. 로그인시키지는 않는다. */
+    @PostMapping("/auth/password-reset")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun resetPassword(@Valid @RequestBody body: PasswordResetRequest) = authService.resetPassword(token = body.token, password = body.password)
 
     @GetMapping("/me")
     fun me(@AuthenticationPrincipal principal: UserPrincipal): UserResponse = currentUser(principal).toResponse()

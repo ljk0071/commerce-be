@@ -7,7 +7,9 @@ import club.happycupcake.commerce.auth.domain.UserRepository
 import club.happycupcake.commerce.auth.security.ActiveUserSecurityContextRepository
 import club.happycupcake.commerce.auth.security.LoginSession
 import club.happycupcake.commerce.auth.security.UserPrincipal
+import club.happycupcake.commerce.auth.service.AccountEmails
 import club.happycupcake.commerce.auth.service.AuthService
+import club.happycupcake.commerce.auth.service.EmailTokenPurpose
 import jakarta.servlet.http.Cookie
 import java.time.Clock
 import java.time.Duration
@@ -27,8 +29,6 @@ import org.springframework.http.HttpStatus
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
-import org.springframework.security.authentication.ott.GenerateOneTimeTokenRequest
-import org.springframework.security.authentication.ott.OneTimeTokenService
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.core.context.SecurityContextImpl
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository
@@ -48,7 +48,7 @@ class SessionAuthenticationTest(
     @Autowired private val authService: AuthService,
     @Autowired private val loginSession: LoginSession,
     @Autowired private val redis: StringRedisTemplate,
-    @Autowired private val oneTimeTokens: OneTimeTokenService,
+    @Autowired private val accountEmails: AccountEmails,
     @Autowired sessionRepository: SessionRepository<*>,
 ) {
 
@@ -161,7 +161,7 @@ class SessionAuthenticationTest(
 
     @Test
     fun `가입할 때 이메일이 아닌 다른 제약을 어기면 EMAIL_TAKEN으로 바꾸지 않고 그대로 던진다`() {
-        val token = requireNotNull(oneTimeTokens.generate(GenerateOneTimeTokenRequest("long-name-${UUID.randomUUID()}@example.com")).tokenValue)
+        val token = accountEmails.issue(EmailTokenPurpose.SIGNUP, "long-name-${UUID.randomUUID()}@example.com")
 
         assertThatThrownBy { authService.signup(token, "password-1234", "가".repeat(31)) }
             .isInstanceOf(DataIntegrityViolationException::class.java)
