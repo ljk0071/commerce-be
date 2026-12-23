@@ -46,7 +46,7 @@ Spring 쪽은 graceful shutdown(20초)과 readiness·liveness probe를 켰다. c
 | `MAIL_FROM` | 보내는 주소. 기본 `no-reply@cheotmadi.app`. 이 도메인을 Resend에 등록하고 SPF·DKIM 레코드를 넣어야 한다 |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME` | 다른 SMTP를 쓸 때만 바꾼다. STARTTLS가 되는 서버여야 한다 |
 
-메일은 같은 IP로 1시간에 20번까지 그대로 받고, 넘으면 Cloudflare Turnstile로 사람인지 확인한다. 통신사망이나 회사처럼 IP를 같이 쓰는 사람이 막히지 않게 하려는 것이다. 위젯은 Cloudflare 대시보드의 Turnstile에서 도메인 `commerce.cheotmadi.app`으로 만든다. 키가 없으면 확인 없이 429로 답한다.
+메일은 같은 IP로 1시간에 20번까지 그대로 받고, 넘으면 Cloudflare Turnstile로 사람인지 확인한다. 로그인 실패도 같은 IP로 10분에 20번을 넘으면 똑같이 확인한다. 통신사망이나 회사처럼 IP를 같이 쓰는 사람이 막히지 않게 하려는 것이다. 위젯은 Cloudflare 대시보드의 Turnstile에서 도메인 `commerce.cheotmadi.app`으로 만든다. 키가 없으면 확인 없이 429로 답한다.
 
 | 환경 변수 | 값 |
 |------|------|

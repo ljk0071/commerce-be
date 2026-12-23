@@ -304,6 +304,8 @@ class AuthApiDocsTest(
             .requestFields(
                 fields.withPath("email").type(JsonFieldType.STRING).description("이메일. 대소문자를 구분하지 않는다"),
                 fields.withPath("password").type(JsonFieldType.STRING).description("비밀번호"),
+                fields.withPath("humanCheckToken").type(JsonFieldType.STRING).optional()
+                    .description("`HUMAN_CHECK_REQUIRED`를 받은 뒤 다시 보낼 때만. Turnstile 위젯이 준 토큰이고 한 번만 쓸 수 있다"),
             )
             .responseSchema(schema(if (responseFields.size == authResponseFields().size) "AuthResponse" else "Problem"))
             .responseFields(*responseFields)

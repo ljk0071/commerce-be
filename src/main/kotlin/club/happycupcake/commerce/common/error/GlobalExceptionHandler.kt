@@ -167,12 +167,21 @@ class GlobalExceptionHandler(private val humanCheck: HumanCheck) : ResponseEntit
         return ResponseEntity.status(HttpStatus.CONFLICT).body(ProblemDetails.conflict())
     }
 
-    /** `@RateLimiting`을 붙인 메서드를 너무 많이 불렀다. 메일의 IP별 제한은 사람인지 확인하면 넘을 수 있어 위젯의 키를 함께 준다. */
+    /** `@RateLimiting`을 붙인 메서드를 너무 많이 불렀다. IP별 제한은 사람인지 확인하면 넘을 수 있어 위젯의 키를 함께 준다. */
     @ExceptionHandler(RateLimitException::class)
     fun handleRateLimit(ex: RateLimitException): ResponseEntity<ProblemDetail> =
         ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
             .header(HttpHeaders.RETRY_AFTER, (Duration.ofNanos(ex.retryAfterNanoSeconds).toSeconds() + 1).toString())
-            .body(ProblemDetails.tooManyRequests(humanCheck.siteKey.takeIf { ex.configurationName == "mail-per-ip" }))
+            .body(humanCheckRequired(ex.configurationName) ?: ProblemDetails.tooManyRequests())
+
+    private fun humanCheckRequired(limit: String): ProblemDetail? =
+        humanCheck.siteKey?.let { siteKey ->
+            when (limit) {
+                "mail-per-ip" -> ProblemDetails.humanCheckRequired(siteKey, "같은 네트워크에서 메일 요청이 많았습니다. 사람인지 확인한 뒤 다시 보내 주세요.")
+                "login-failures-per-ip" -> ProblemDetails.humanCheckRequired(siteKey, "같은 네트워크에서 로그인 실패가 많았습니다. 사람인지 확인한 뒤 다시 로그인해 주세요.")
+                else -> null
+            }
+        }
 
     @ExceptionHandler(Exception::class)
     fun handleUnexpected(ex: Exception): ResponseEntity<ProblemDetail> {

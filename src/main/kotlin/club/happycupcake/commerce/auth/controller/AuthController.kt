@@ -18,16 +18,20 @@ import club.happycupcake.commerce.auth.security.UserPrincipal
 import club.happycupcake.commerce.auth.service.AuthService
 import club.happycupcake.commerce.auth.service.AccountEmails
 import club.happycupcake.commerce.auth.service.EmailTokenPurpose
+import club.happycupcake.commerce.auth.service.PasswordLogin
 import club.happycupcake.commerce.auth.service.PasswordResetTokenInvalidException
 import club.happycupcake.commerce.auth.service.SignupTokenInvalidException
 import club.happycupcake.commerce.common.error.ProblemDetails
+import club.happycupcake.commerce.common.turnstile.HumanCheck
 import com.giffing.bucket4j.spring.boot.starter.context.RateLimiting
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import jakarta.validation.Valid
 import org.springframework.http.HttpStatus
 import org.springframework.security.authentication.AuthenticationManager
+import org.springframework.security.authentication.BadCredentialsException
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+import org.springframework.security.core.Authentication
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.ErrorResponseException
 import org.springframework.web.bind.annotation.GetMapping
@@ -46,6 +50,8 @@ import org.springframework.web.bind.annotation.RestController
 class AuthController(
     private val authService: AuthService,
     private val authenticationManager: AuthenticationManager,
+    private val passwordLogin: PasswordLogin,
+    private val humanCheck: HumanCheck,
     private val accountEmails: AccountEmails,
     private val loginSession: LoginSession,
     private val oauthLoginCodes: OAuthLoginCodes,
@@ -71,11 +77,11 @@ class AuthController(
         response: HttpServletResponse,
     ): AuthResponse {
         val user = authService.signup(token = body.token, password = body.password, name = body.name)
-        logIn(user.email, body.password, request, response)
+        startSession(authenticationManager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(user.email, body.password)), request, response)
         return AuthResponse(user.toResponse())
     }
 
-    /** 이메일이 없거나 비밀번호가 틀리면 `BadCredentialsException`이 나고 401 INVALID_CREDENTIALS가 된다. 횟수 제한은 application.yaml의 `bucket4j.methods`에 있다. */
+    /** 이메일이 없거나 비밀번호가 틀리면 `BadCredentialsException`이 나고 401 INVALID_CREDENTIALS가 된다. 이메일별과 IP별([PasswordLogin]) 횟수 제한은 application.yaml의 `bucket4j.methods`에 있다. */
     @RateLimiting(name = "login")
     @PostMapping("/auth/login")
     fun login(
@@ -83,7 +89,9 @@ class AuthController(
         request: HttpServletRequest,
         response: HttpServletResponse,
     ): AuthResponse {
-        val principal = logIn(body.email, body.password, request, response)
+        val authentication = passwordLogin.authenticate(body.email, body.password, request.remoteAddr, human = humanCheck.passed(body.humanCheckToken))
+            ?: throw BadCredentialsException("이메일이 없거나 비밀번호가 틀렸다")
+        val principal = startSession(authentication, request, response)
         return AuthResponse(currentUser(principal).toResponse())
     }
 
@@ -123,8 +131,7 @@ class AuthController(
     @GetMapping("/me")
     fun me(@AuthenticationPrincipal principal: UserPrincipal): UserResponse = currentUser(principal).toResponse()
 
-    private fun logIn(email: String, password: String, request: HttpServletRequest, response: HttpServletResponse): UserPrincipal {
-        val authentication = authenticationManager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(email, password))
+    private fun startSession(authentication: Authentication, request: HttpServletRequest, response: HttpServletResponse): UserPrincipal {
         loginSession.start(authentication, request, response)
         return authentication.principal as UserPrincipal
     }

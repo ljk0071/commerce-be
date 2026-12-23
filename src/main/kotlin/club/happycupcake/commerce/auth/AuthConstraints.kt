@@ -6,6 +6,7 @@ object AuthConstraints {
     }
     object LoginRequest {
         const val EMAIL_MIN_LENGTH = 1
+        const val HUMAN_CHECK_TOKEN_MAX_LENGTH = 2048
     }
     object OAuthTokenRequest {
         const val CODE_MIN_LENGTH = 1

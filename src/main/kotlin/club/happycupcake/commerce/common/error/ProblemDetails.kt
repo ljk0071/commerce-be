@@ -46,14 +46,12 @@ object ProblemDetails {
     fun conflict(): ProblemDetail =
         of(HttpStatus.CONFLICT, ErrorCode.CONFLICT, "다른 곳에서 먼저 변경되었습니다. 새로 고친 뒤 다시 시도해 주세요.")
 
-    /** @param humanCheckSiteKey 있으면 기다리는 대신 이 키의 Turnstile 위젯으로 사람인지 확인하고 바로 다시 할 수 있다 */
-    fun tooManyRequests(humanCheckSiteKey: String?): ProblemDetail =
-        if (humanCheckSiteKey == null) {
-            of(HttpStatus.TOO_MANY_REQUESTS, ErrorCode.TOO_MANY_REQUESTS, "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.")
-        } else {
-            of(HttpStatus.TOO_MANY_REQUESTS, ErrorCode.HUMAN_CHECK_REQUIRED, "같은 네트워크에서 메일 요청이 많았습니다. 사람인지 확인한 뒤 다시 보내 주세요.")
-                .apply { setProperty("humanCheckSiteKey", humanCheckSiteKey) }
-        }
+    fun tooManyRequests(): ProblemDetail =
+        of(HttpStatus.TOO_MANY_REQUESTS, ErrorCode.TOO_MANY_REQUESTS, "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.")
+
+    /** IP별 제한을 넘었다. 기다리는 대신 [siteKey]의 Turnstile 위젯으로 사람인지 확인하고 바로 다시 할 수 있다. */
+    fun humanCheckRequired(siteKey: String, detail: String): ProblemDetail =
+        of(HttpStatus.TOO_MANY_REQUESTS, ErrorCode.HUMAN_CHECK_REQUIRED, detail).apply { setProperty("humanCheckSiteKey", siteKey) }
 
     /** code를 정하지 않은 오류의 기본값. 계약(BACKEND_GUIDE "오류 응답")의 상태별 기본 code를 따른다. */
     fun forStatus(status: HttpStatus): ProblemDetail =

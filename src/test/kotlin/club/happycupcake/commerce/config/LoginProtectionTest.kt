@@ -128,9 +128,12 @@ class LoginProtectionTest(
 
         send(login(email, "wrong"))
 
-        val key = (redis.keys("commerce:rate-limit:*") - before).single()
-        assertThat(key).doesNotContain(email)
-        assertThat(redis.getExpire(key)).isBetween(1, 610)
+        // 이메일별 횟수와, 이 테스트의 IP로 처음 실패했다면 IP별 실패 횟수
+        val keys = redis.keys("commerce:rate-limit:*") - before
+        assertThat(keys).hasSizeBetween(1, 2).allSatisfy {
+            assertThat(it).doesNotContain(email)
+            assertThat(redis.getExpire(it)).isBetween(1, 610)
+        }
     }
 
     private fun login(email: String, password: String, path: String = "/api/v1/auth/login"): HttpRequest.Builder =

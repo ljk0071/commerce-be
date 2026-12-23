@@ -181,6 +181,20 @@ bucket4j:
           - capacity: 10
             time: 10
             unit: minutes
+    # 로그인 실패의 IP별 제한(PasswordLogin). 이메일을 바꿔 가며 비밀번호를 대입하지 못하게 같은 IP의 실패를 10분에 20번까지 받는다. 성공은 세지 않아, 회사처럼 IP를 같이 쓰는 곳에서 여러 명이 로그인해도 줄지 않는다.
+    # 넘으면 사람인지 확인한다. 확인한 요청은 실패해도 세지 않는다. 실행한 뒤에 세므로 남은 횟수가 1번이어도 동시에 온 요청은 모두 통과한다.
+    # 기본값(greedy)은 30초마다 1번씩 채워 그 틈이 계속 생기므로, 10분마다 한꺼번에 채운다(interval).
+    - name: login-failures-per-ip
+      cache-name: login-failures-per-ip
+      rate-limit:
+        cache-key: 'T(club.happycupcake.commerce.config.ClientNetwork).of(#remoteAddr)'
+        skip-condition: '#human'
+        post-execute-condition: '#root == null'
+        bandwidths:
+          - capacity: ${commerce.login.failures-per-ip:20}
+            time: 10
+            unit: minutes
+            refill-speed: interval
     # 메일을 보내는 두 API(AuthController)의 IP별 제한. 이메일을 바꿔 가며 계속 보내지 못하게 각각 같은 IP로 20번까지 이어서 받고, 3분에 1번씩 다시 생긴다.
     # 통신사망이나 회사에서는 여러 사람이 IP 하나를 같이 쓴다. 넘어도 사람인지 확인하면(HumanCheck) 세지 않고 받는다.
     # IP는 프론트엔드가 X-Forwarded-For로 보낸 접속자 주소다(server.request.header.forwarded). 로컬과 테스트는 모두 같은 IP라 application-local.yaml에서 늘린다.
