@@ -1,5 +1,6 @@
 package club.happycupcake.commerce.auth
 
+import club.happycupcake.commerce.auth.controller.dto.request.EmailTokenRequest
 import club.happycupcake.commerce.auth.controller.dto.request.LoginRequest
 import club.happycupcake.commerce.auth.controller.dto.request.PasswordResetEmailRequest
 import club.happycupcake.commerce.auth.controller.dto.request.PasswordResetRequest
@@ -97,6 +98,23 @@ class AuthApiDocsTest(
         assertThat(result).hasStatus(HttpStatus.BAD_REQUEST).apply(
             document("resetPassword-token-invalid", passwordReset().responseSchema(schema("Problem")).responseFields(*problemFields()).build()),
         )
+    }
+
+    @Test
+    fun readSignupToken() {
+        val result = post("/api/v1/auth/signup/token", """{"token":"${signupToken()}"}""")
+
+        assertThat(result).hasStatus(HttpStatus.OK).apply(document("readSignupToken", emailToken("가입 확인", "SIGNUP_TOKEN_INVALID", "signup")))
+    }
+
+    @Test
+    fun readPasswordResetToken() {
+        val token = accountEmails.issue(EmailTokenPurpose.PASSWORD_RESET, newEmail())
+
+        val result = post("/api/v1/auth/password-reset/token", """{"token":"$token"}""")
+
+        assertThat(result).hasStatus(HttpStatus.OK)
+            .apply(document("readPasswordResetToken", emailToken("비밀번호 재설정", "PASSWORD_RESET_TOKEN_INVALID", "resetPassword")))
     }
 
     @Test
@@ -220,7 +238,7 @@ class AuthApiDocsTest(
             .requestSchema(schema("SignupEmailRequest"))
             .requestFields(
                 ConstrainedFields(SignupEmailRequest::class.java).withPath("email").type(JsonFieldType.STRING)
-                    .description("이메일. 같은 이메일로 너무 많이 요청하면 429 `TOO_MANY_REQUESTS`"),
+                    .description("이메일. 같은 이메일이나 같은 IP로 너무 많이 요청하면 429 `TOO_MANY_REQUESTS`"),
             )
 
     private fun passwordResetEmail(): ResourceSnippetParametersBuilder =
@@ -232,7 +250,7 @@ class AuthApiDocsTest(
             .requestSchema(schema("PasswordResetEmailRequest"))
             .requestFields(
                 ConstrainedFields(PasswordResetEmailRequest::class.java).withPath("email").type(JsonFieldType.STRING)
-                    .description("이메일. 같은 이메일로 너무 많이 요청하면 429 `TOO_MANY_REQUESTS`"),
+                    .description("이메일. 같은 이메일이나 같은 IP로 너무 많이 요청하면 429 `TOO_MANY_REQUESTS`"),
             )
 
     private fun passwordReset(): ResourceSnippetParametersBuilder {
@@ -249,6 +267,21 @@ class AuthApiDocsTest(
                 fields.withPath("password").type(JsonFieldType.STRING).description("새 비밀번호"),
             )
     }
+
+    private fun emailToken(mail: String, invalidCode: String, usedBy: String): ResourceSnippetParameters =
+        ResourceSnippetParameters.builder()
+            .tag(TAG)
+            .summary("$mail 메일의 token 확인")
+            .description("token을 보낸 이메일을 알려 준다. token은 쓰지 않으므로 그 뒤에 `$usedBy`에 쓸 수 있다.")
+            .requestHeaders(xsrfHeader())
+            .requestSchema(schema("EmailTokenRequest"))
+            .requestFields(
+                ConstrainedFields(EmailTokenRequest::class.java).withPath("token").type(JsonFieldType.STRING)
+                    .description("메일 링크의 token. 이미 썼거나 10분이 지났으면 400 `$invalidCode`"),
+            )
+            .responseSchema(schema("EmailTokenResponse"))
+            .responseFields(fieldWithPath("email").type(JsonFieldType.STRING).description("메일을 받은 이메일 (소문자)"))
+            .build()
 
     private fun signupEmailProblem(): ResourceSnippetParameters =
         signupEmail().responseSchema(schema("Problem")).responseFields(*problemFields()).build()

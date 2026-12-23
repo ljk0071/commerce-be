@@ -2,8 +2,12 @@ package club.happycupcake.commerce.auth.service
 
 import club.happycupcake.commerce.auth.domain.UserRepository
 import com.giffing.bucket4j.spring.boot.starter.context.RateLimiting
+import java.sql.Timestamp
+import java.time.Clock
 import java.time.Duration
+import java.time.Instant
 import org.springframework.boot.context.properties.ConfigurationProperties
+import org.springframework.jdbc.core.JdbcOperations
 import org.springframework.mail.MailSender
 import org.springframework.mail.SimpleMailMessage
 import org.springframework.security.authentication.ott.GenerateOneTimeTokenRequest
@@ -26,12 +30,14 @@ enum class EmailTokenPurpose { SIGNUP, PASSWORD_RESET }
  *
  * 가입한 이메일인지는 메일함의 주인에게만 알린다. 어느 경우든 메일을 한 통 보내, 응답 내용과 걸리는 시간으로는 구별되지 않게 한다.
  *
- * 보내는 횟수는 application.yaml의 `bucket4j.methods`에 있다. 넘으면 `RateLimitException`(429)이다.
+ * 같은 이메일로 보내는 횟수는 application.yaml의 `bucket4j.methods`에 있다. 넘으면 `RateLimitException`(429)이다.
  */
 @Service
 class AccountEmails(
     private val userRepository: UserRepository,
     private val tokens: OneTimeTokenService,
+    private val jdbc: JdbcOperations,
+    private val clock: Clock,
     private val mailSender: MailSender,
     private val properties: AccountMailProperties,
 ) {
@@ -116,9 +122,20 @@ class AccountEmails(
 
     /** 메일을 받은 이메일(소문자). 토큰이 없거나, 이미 썼거나, 만료됐거나, 다른 용도면 null이다. */
     fun redeem(purpose: EmailTokenPurpose, token: String): String? {
-        val name = (tokens.consume(OneTimeTokenAuthenticationToken(token)) ?: return null).username
-        return if (name.startsWith(prefix(purpose))) name.removePrefix(prefix(purpose)) else null
+        return emailIn(purpose, (tokens.consume(OneTimeTokenAuthenticationToken(token)) ?: return null).username)
     }
+
+    /** [redeem]과 같지만 토큰을 쓰지 않는다. [OneTimeTokenService]에는 쓰지 않고 읽는 메서드가 없어 테이블을 직접 읽는다. */
+    fun peek(purpose: EmailTokenPurpose, token: String): String? =
+        jdbc.queryForList(
+            "select username from one_time_tokens where token_value = ? and expires_at > ?",
+            String::class.java,
+            token,
+            Timestamp.from(Instant.now(clock)),
+        ).firstOrNull()?.let { emailIn(purpose, it) }
+
+    private fun emailIn(purpose: EmailTokenPurpose, username: String): String? =
+        if (username.startsWith(prefix(purpose))) username.removePrefix(prefix(purpose)) else null
 
     private fun prefix(purpose: EmailTokenPurpose) = "${purpose.name}:"
 

@@ -4,6 +4,8 @@ import com.giffing.bucket4j.spring.boot.starter.cache.letucce.LettuceCacheResolv
 import com.giffing.bucket4j.spring.boot.starter.core.cache.ProxyManagerWrapper
 import com.giffing.bucket4j.spring.boot.starter.core.cache.SyncCacheResolver
 import io.lettuce.core.RedisClient
+import java.net.Inet6Address
+import java.net.InetAddress
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory
@@ -18,6 +20,17 @@ class RateLimitConfig {
      */
     @Bean
     fun rateLimitCacheResolver(redis: LettuceConnectionFactory): SyncCacheResolver = RateLimitCacheResolver(redis)
+}
+
+/** application.yaml의 `bucket4j.methods`가 접속자 IP로 셀 때 쓰는 키 */
+object ClientNetwork {
+
+    /** IPv4는 주소 그대로, IPv6는 앞 64비트. 통신사가 한 사람에게 /64를 통째로 주므로, 주소 전체로 세면 주소만 바꿔 피할 수 있다. */
+    @JvmStatic
+    fun of(address: String): String {
+        val ip = InetAddress.ofLiteral(address)
+        return if (ip is Inet6Address) InetAddress.getByAddress(ip.address.copyOf(8).copyOf(16)).hostAddress else ip.hostAddress
+    }
 }
 
 /**

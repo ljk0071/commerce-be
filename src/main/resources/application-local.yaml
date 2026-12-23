@@ -54,3 +54,5 @@ management:
 commerce:
   account-mail:
     frontend-url: ${FRONTEND_URL:http://localhost:3000}
+    # e2e가 한 IP에서 가입을 많이 한다.
+    hourly-limit-per-ip: 1000
