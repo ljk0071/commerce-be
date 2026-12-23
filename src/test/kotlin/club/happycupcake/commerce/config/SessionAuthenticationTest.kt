@@ -9,6 +9,8 @@ import club.happycupcake.commerce.auth.security.LoginSession
 import club.happycupcake.commerce.auth.security.UserPrincipal
 import club.happycupcake.commerce.auth.service.AuthService
 import jakarta.servlet.http.Cookie
+import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
@@ -20,10 +22,13 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.context.annotation.Import
 import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.http.HttpStatus
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+import org.springframework.security.authentication.ott.GenerateOneTimeTokenRequest
+import org.springframework.security.authentication.ott.OneTimeTokenService
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.core.context.SecurityContextImpl
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository
@@ -42,6 +47,8 @@ class SessionAuthenticationTest(
     @Autowired private val authController: AuthController,
     @Autowired private val authService: AuthService,
     @Autowired private val loginSession: LoginSession,
+    @Autowired private val redis: StringRedisTemplate,
+    @Autowired private val oneTimeTokens: OneTimeTokenService,
     @Autowired sessionRepository: SessionRepository<*>,
 ) {
 
@@ -67,6 +74,25 @@ class SessionAuthenticationTest(
 
         assertThat(mvc.get().uri("/api/v1/me").cookie(cookie).exchange()).hasStatus(HttpStatus.UNAUTHORIZED)
     }
+
+    @Test
+    fun `세션을 만든 지 12시간이 지나면 계속 쓰던 세션도 401이 되고 Redis에서 지워진다`() {
+        val member = saveMember()
+        val cookie = sessionCookieFor(principal(member, passwordChangedAt = member.passwordChangedAt))
+        val sessionId = String(Base64.getDecoder().decode(cookie.value))
+
+        createdBefore(sessionId, Duration.ofHours(12).minusMinutes(1))
+        assertThat(mvc.get().uri("/api/v1/me").cookie(cookie).exchange()).hasStatus(HttpStatus.OK)
+
+        createdBefore(sessionId, Duration.ofHours(12))
+        assertThat(mvc.get().uri("/api/v1/me").cookie(cookie).exchange()).hasStatus(HttpStatus.UNAUTHORIZED)
+        assertThat(sessionRepository.findById(sessionId)).isNull()
+    }
+
+    /** 세션을 [age] 전에 만든 것으로 바꾼다. 마지막 요청 시각은 그대로라 30분 제한에는 걸리지 않는다. */
+    private fun createdBefore(sessionId: String, age: Duration) =
+        redis.opsForHash<String, String>()
+            .put("commerce:session:sessions:$sessionId", "creationTime", Instant.now().minus(age).toEpochMilli().toString())
 
     @Test
     fun `공개 API 요청은 세션을 만들지 않는다`() {
@@ -107,7 +133,7 @@ class SessionAuthenticationTest(
     @Test
     fun `세션 없이 실린 탈퇴 회원의 인증은 빈 인증으로 바꾸고 새로 만든 것으로 본다`() {
         val stored = RequestAttributeSecurityContextRepository()
-        val repository = ActiveUserSecurityContextRepository(stored, userRepository)
+        val repository = ActiveUserSecurityContextRepository(stored, userRepository, Clock.systemUTC())
         val request = MockHttpServletRequest()
         val gone = UserPrincipal(id = UUID.randomUUID(), email = "gone@example.com", passwordChangedAt = null, passwordHash = null)
         stored.saveContext(SecurityContextImpl(UsernamePasswordAuthenticationToken.authenticated(gone, null, gone.authorities)), request, MockHttpServletResponse())
@@ -135,7 +161,9 @@ class SessionAuthenticationTest(
 
     @Test
     fun `가입할 때 이메일이 아닌 다른 제약을 어기면 EMAIL_TAKEN으로 바꾸지 않고 그대로 던진다`() {
-        assertThatThrownBy { authService.signup("long-name-${UUID.randomUUID()}@example.com", "password-1234", "가".repeat(31)) }
+        val token = requireNotNull(oneTimeTokens.generate(GenerateOneTimeTokenRequest("long-name-${UUID.randomUUID()}@example.com")).tokenValue)
+
+        assertThatThrownBy { authService.signup(token, "password-1234", "가".repeat(31)) }
             .isInstanceOf(DataIntegrityViolationException::class.java)
     }
 }

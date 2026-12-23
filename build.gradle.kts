@@ -64,6 +64,12 @@ dependencies {
     implementation("com.scalar.maven:scalar-webmvc:0.13.0")
     // UUIDv7 id. Boot BOM에 없어 버전을 적는다. TimeBasedEpochGenerator는 스레드 안전하고 같은 밀리초 안에서 값을 1씩 올린다.
     implementation("com.fasterxml.uuid:java-uuid-generator:5.2.0")
+    implementation("org.springframework.boot:spring-boot-starter-mail")
+    // 횟수 제한(application.yaml의 bucket4j). Boot BOM에 없어 버전을 적는다. 0.20.x가 Boot 4.2, Bucket4j 8.23용이다.
+    // @RateLimiting(로그인, 가입 확인 메일)을 쓰는 aop에는 aspectj 스타터가 필요하다.
+    implementation("com.giffing.bucket4j.spring.boot.starter:starter-aop:0.20.1")
+    implementation("org.springframework.boot:spring-boot-starter-aspectj")
+    implementation("com.giffing.bucket4j.spring.boot.starter:cache-redis-lettuce:0.20.1")
     runtimeOnly("org.postgresql:postgresql")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
     developmentOnly("org.springframework.boot:spring-boot-docker-compose")
@@ -75,6 +81,8 @@ dependencies {
     testImplementation("org.springframework.restdocs:spring-restdocs-mockmvc")
     testImplementation("com.epages:restdocs-api-spec-mockmvc:0.20.2")
     testImplementation("org.testcontainers:testcontainers-postgresql")
+    // 테스트 안에서 뜨는 SMTP 서버. 보낸 메일을 꺼내 본다.
+    testImplementation("com.icegreen:greenmail:2.1.18")
     // 속성 기반 테스트. Kotest 실행기 없이 JUnit 테스트 안에서 checkAll로 쓴다.
     testImplementation("io.kotest:kotest-property:6.3.0")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

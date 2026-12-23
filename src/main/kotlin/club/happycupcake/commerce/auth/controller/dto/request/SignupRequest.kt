@@ -2,24 +2,19 @@ package club.happycupcake.commerce.auth.controller.dto.request
 
 import club.happycupcake.commerce.auth.AuthConstraints
 import com.fasterxml.jackson.annotation.JsonProperty
-import jakarta.validation.constraints.Email
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
 
 /**
- * @param email
+ * @param token 확인 메일 링크의 token
  * @param password
  * @param name 공백(스페이스, 탭, 줄바꿈)만으로 된 값은 받지 않는다
  */
 data class SignupRequest(
-    @get:Email
-    @get:Size(
-        min = AuthConstraints.SignupRequest.EMAIL_MIN_LENGTH,
-        max = AuthConstraints.SignupRequest.EMAIL_MAX_LENGTH,
-    )
-    @param:JsonProperty("email", required = true)
-    @get:JsonProperty("email", required = true)
-    val email: String,
+    @get:Size(max = AuthConstraints.SignupRequest.TOKEN_MAX_LENGTH)
+    @param:JsonProperty("token", required = true)
+    @get:JsonProperty("token", required = true)
+    val token: String,
     @get:Size(
         min = AuthConstraints.SignupRequest.PASSWORD_MIN_LENGTH,
         max = AuthConstraints.SignupRequest.PASSWORD_MAX_LENGTH,

@@ -2,6 +2,7 @@ package club.happycupcake.commerce.auth.controller
 
 import club.happycupcake.commerce.auth.controller.dto.request.LoginRequest
 import club.happycupcake.commerce.auth.controller.dto.request.OAuthTokenRequest
+import club.happycupcake.commerce.auth.controller.dto.request.SignupEmailRequest
 import club.happycupcake.commerce.auth.controller.dto.request.SignupRequest
 import club.happycupcake.commerce.auth.oauth.OAuthLoginCodes
 import club.happycupcake.commerce.auth.service.OAuthCodeInvalidException
@@ -11,7 +12,9 @@ import club.happycupcake.commerce.auth.domain.User
 import club.happycupcake.commerce.auth.security.LoginSession
 import club.happycupcake.commerce.auth.security.UserPrincipal
 import club.happycupcake.commerce.auth.service.AuthService
+import club.happycupcake.commerce.auth.service.SignupEmails
 import club.happycupcake.commerce.common.error.ProblemDetails
+import com.giffing.bucket4j.spring.boot.starter.context.RateLimiting
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import jakarta.validation.Valid
@@ -36,11 +39,17 @@ import org.springframework.web.bind.annotation.RestController
 class AuthController(
     private val authService: AuthService,
     private val authenticationManager: AuthenticationManager,
+    private val signupEmails: SignupEmails,
     private val loginSession: LoginSession,
     private val oauthLoginCodes: OAuthLoginCodes,
 ) {
 
-    /** 가입하고 바로 로그인한다. */
+    /** 가입하려는 이메일로 확인 링크를 보낸다. 회원은 [signup]에서 만든다. */
+    @PostMapping("/auth/signup/email")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    fun requestSignupEmail(@Valid @RequestBody body: SignupEmailRequest) = signupEmails.send(body.email)
+
+    /** 확인 메일의 토큰으로 가입하고 바로 로그인한다. */
     @PostMapping("/auth/signup")
     @ResponseStatus(HttpStatus.CREATED)
     fun signup(
@@ -48,12 +57,13 @@ class AuthController(
         request: HttpServletRequest,
         response: HttpServletResponse,
     ): AuthResponse {
-        val user = authService.signup(email = body.email, password = body.password, name = body.name)
-        logIn(body.email, body.password, request, response)
+        val user = authService.signup(token = body.token, password = body.password, name = body.name)
+        logIn(user.email, body.password, request, response)
         return AuthResponse(user.toResponse())
     }
 
-    /** 이메일이 없거나 비밀번호가 틀리면 `BadCredentialsException`이 나고 401 INVALID_CREDENTIALS가 된다. */
+    /** 이메일이 없거나 비밀번호가 틀리면 `BadCredentialsException`이 나고 401 INVALID_CREDENTIALS가 된다. 횟수 제한은 application.yaml의 `bucket4j.methods`에 있다. */
+    @RateLimiting(name = "login")
     @PostMapping("/auth/login")
     fun login(
         @Valid @RequestBody body: LoginRequest,

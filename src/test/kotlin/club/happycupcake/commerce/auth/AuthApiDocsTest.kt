@@ -1,6 +1,7 @@
 package club.happycupcake.commerce.auth
 
 import club.happycupcake.commerce.auth.controller.dto.request.LoginRequest
+import club.happycupcake.commerce.auth.controller.dto.request.SignupEmailRequest
 import club.happycupcake.commerce.auth.controller.dto.request.SignupRequest
 import club.happycupcake.commerce.auth.domain.User
 import club.happycupcake.commerce.auth.domain.UserRepository
@@ -12,6 +13,7 @@ import club.happycupcake.commerce.docs.ApiDocs.xsrfHeader
 import club.happycupcake.commerce.docs.ApiDocsTest
 import com.epages.restdocs.apispec.ConstrainedFields
 import com.epages.restdocs.apispec.ResourceSnippetParameters
+import com.epages.restdocs.apispec.ResourceSnippetParametersBuilder
 import com.epages.restdocs.apispec.Schema.Companion.schema
 import jakarta.servlet.http.Cookie
 import java.time.Instant
@@ -24,6 +26,8 @@ import org.springframework.http.MediaType
 import org.springframework.restdocs.payload.FieldDescriptor
 import org.springframework.restdocs.payload.JsonFieldType
 import org.springframework.restdocs.payload.PayloadDocumentation.fieldWithPath
+import org.springframework.security.authentication.ott.GenerateOneTimeTokenRequest
+import org.springframework.security.authentication.ott.OneTimeTokenService
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.test.web.servlet.assertj.MockMvcTester
 import org.springframework.test.web.servlet.assertj.MvcTestResult
@@ -34,18 +38,46 @@ class AuthApiDocsTest(
     @Autowired private val mvc: MockMvcTester,
     @Autowired private val userRepository: UserRepository,
     @Autowired private val passwordEncoder: PasswordEncoder,
+    @Autowired private val oneTimeTokens: OneTimeTokenService,
 ) {
 
     @Test
+    fun requestSignupEmail() {
+        val result = post("/api/v1/auth/signup/email", """{"email":"${newEmail()}"}""")
+
+        assertThat(result).hasStatus(HttpStatus.ACCEPTED).apply(document("requestSignupEmail", signupEmail().build()))
+    }
+
+    @Test
+    fun `requestSignupEmail - 가입한 이메일`() {
+        val email = newEmail()
+        saveMember(email)
+
+        val result = post("/api/v1/auth/signup/email", """{"email":"$email"}""")
+
+        assertThat(result).hasStatus(HttpStatus.CONFLICT).apply(document("requestSignupEmail-email-taken", signupEmailProblem()))
+    }
+
+    @Test
+    fun `requestSignupEmail - 너무 많은 요청`() {
+        val email = newEmail()
+        repeat(3) { post("/api/v1/auth/signup/email", """{"email":"$email"}""") }
+
+        val result = post("/api/v1/auth/signup/email", """{"email":"$email"}""")
+
+        assertThat(result).hasStatus(HttpStatus.TOO_MANY_REQUESTS).apply(document("requestSignupEmail-too-many", signupEmailProblem()))
+    }
+
+    @Test
     fun signup() {
-        val result = post("/api/v1/auth/signup", """{"email":"${newEmail()}","password":"password123","name":"홍길동"}""")
+        val result = post("/api/v1/auth/signup", """{"token":"${signupToken()}","password":"password123","name":"홍길동"}""")
 
         assertThat(result).hasStatus(HttpStatus.CREATED).apply(document("signup", signup(HttpStatus.CREATED, *authResponseFields())))
     }
 
     @Test
     fun `signup - 입력 오류`() {
-        val result = post("/api/v1/auth/signup", """{"email":"not-an-email","password":"short","name":""}""")
+        val result = post("/api/v1/auth/signup", """{"token":"${signupToken()}","password":"short","name":""}""")
 
         assertThat(result).hasStatus(HttpStatus.BAD_REQUEST).apply(document("signup-invalid", signup(HttpStatus.BAD_REQUEST, *validationProblemFields())))
     }
@@ -55,7 +87,7 @@ class AuthApiDocsTest(
         val email = newEmail()
         saveMember(email)
 
-        val result = post("/api/v1/auth/signup", """{"email":"$email","password":"password123","name":"홍길동"}""")
+        val result = post("/api/v1/auth/signup", """{"token":"${signupToken(email)}","password":"password123","name":"홍길동"}""")
 
         assertThat(result).hasStatus(HttpStatus.CONFLICT).apply(document("signup-email-taken", signup(HttpStatus.CONFLICT, *problemFields())))
     }
@@ -64,7 +96,7 @@ class AuthApiDocsTest(
     fun `signup - CSRF 토큰 불일치`() {
         val result = mvc.post().uri("/api/v1/auth/signup")
             .contentType(MediaType.APPLICATION_JSON)
-            .content("""{"email":"${newEmail()}","password":"password123","name":"홍길동"}""")
+            .content("""{"token":"${signupToken()}","password":"password123","name":"홍길동"}""")
             .header("X-XSRF-TOKEN", "token-without-cookie")
             .exchange()
 
@@ -135,11 +167,11 @@ class AuthApiDocsTest(
         return ResourceSnippetParameters.builder()
             .tag(TAG)
             .summary("회원가입")
-            .description("가입하고 바로 로그인한다. 응답의 `Set-Cookie`로 `SESSION`과 새 `XSRF-TOKEN`이 온다. 이메일은 소문자로 저장한다.")
+            .description("확인 메일의 token으로 가입하고 바로 로그인한다. 응답의 `Set-Cookie`로 `SESSION`과 새 `XSRF-TOKEN`이 온다. 회원의 이메일은 메일을 받은 주소(소문자)다.")
             .requestHeaders(xsrfHeader())
             .requestSchema(schema("SignupRequest"))
             .requestFields(
-                fields.withPath("email").type(JsonFieldType.STRING).description("이메일. 이미 가입한 이메일이면 409 `EMAIL_TAKEN`"),
+                fields.withPath("token").type(JsonFieldType.STRING).description("확인 메일 링크의 token. 이미 썼거나 10분이 지났으면 400 `SIGNUP_TOKEN_INVALID`"),
                 fields.withPath("password").type(JsonFieldType.STRING).description("비밀번호"),
                 fields.withPath("name").type(JsonFieldType.STRING).description("이름"),
             )
@@ -147,6 +179,21 @@ class AuthApiDocsTest(
             .responseFields(*responseFields)
             .build()
     }
+
+    private fun signupEmail(): ResourceSnippetParametersBuilder =
+        ResourceSnippetParameters.builder()
+            .tag(TAG)
+            .summary("가입 확인 메일 보내기")
+            .description("가입하려는 이메일로 `{프론트엔드 origin}/signup?token=...` 링크를 보낸다. 회원은 아직 만들지 않는다. 메일을 다시 받으려면 다시 부른다.")
+            .requestHeaders(xsrfHeader())
+            .requestSchema(schema("SignupEmailRequest"))
+            .requestFields(
+                ConstrainedFields(SignupEmailRequest::class.java).withPath("email").type(JsonFieldType.STRING)
+                    .description("이메일. 이미 가입한 이메일이면 409 `EMAIL_TAKEN`, 같은 이메일로 너무 많이 요청하면 429 `TOO_MANY_REQUESTS`"),
+            )
+
+    private fun signupEmailProblem(): ResourceSnippetParameters =
+        signupEmail().responseSchema(schema("Problem")).responseFields(*problemFields()).build()
 
     private fun login(vararg responseFields: FieldDescriptor): ResourceSnippetParameters {
         val fields = ConstrainedFields(LoginRequest::class.java)
@@ -187,6 +234,10 @@ class AuthApiDocsTest(
         )
 
     private fun newEmail() = "member-${UUID.randomUUID()}@example.com"
+
+    /** 메일로 보내는 것과 같은 토큰 */
+    private fun signupToken(email: String = newEmail()): String =
+        requireNotNull(oneTimeTokens.generate(GenerateOneTimeTokenRequest(email)).tokenValue)
 
     private fun saveMember(email: String): User =
         userRepository.saveAndFlush(

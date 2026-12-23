@@ -15,6 +15,7 @@ import club.happycupcake.commerce.auth.oauth.RedisAuthorizationRequestRepository
 import club.happycupcake.commerce.auth.oauth.SocialTokenResponseClient
 import club.happycupcake.commerce.auth.oauth.SocialUserService
 import org.springframework.beans.factory.annotation.Qualifier
+import java.time.Clock
 import org.springframework.context.annotation.Bean
 import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.security.config.ObjectPostProcessor
@@ -30,6 +31,9 @@ import org.springframework.http.HttpStatus
 import org.springframework.security.authentication.AuthenticationManager
 import org.springframework.security.authentication.ProviderManager
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider
+import org.springframework.jdbc.core.JdbcOperations
+import org.springframework.security.authentication.ott.JdbcOneTimeTokenService
+import org.springframework.security.authentication.ott.OneTimeTokenService
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity
 import org.springframework.security.config.annotation.web.invoke
@@ -38,7 +42,9 @@ import org.springframework.security.core.userdetails.UserDetailsService
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.security.web.SecurityFilterChain
+import org.springframework.security.web.access.ExceptionTranslationFilter
 import org.springframework.security.web.authentication.logout.HttpStatusReturningLogoutSuccessHandler
+import org.springframework.security.web.authentication.logout.LogoutFilter
 import org.springframework.security.web.authentication.session.ChangeSessionIdAuthenticationStrategy
 import org.springframework.security.web.authentication.session.CompositeSessionAuthenticationStrategy
 import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy
@@ -56,7 +62,7 @@ import org.springframework.security.web.servlet.util.matcher.PathPatternRequestM
  *   토큰을 쿠키에 두므로 서버 여러 대가 상태를 공유하지 않아도 된다. 저장소는 [csrfTokenRepository] 빈 하나를 로그인과 로그아웃이 함께 쓴다.
  * - 로그인: [club.happycupcake.commerce.auth.security.LoginSession]이 [sessionAuthenticationStrategy]로 세션 id와 CSRF 토큰을 바꾸고
  *   [securityContextRepository]로 세션에 저장한다.
- * - 세션에서 꺼낸 인증은 [ActiveUserSecurityContextRepository]가 회원 상태와 대조한다. 탈퇴했거나 비밀번호가 바뀐 세션은 끝난다.
+ * - 세션에서 꺼낸 인증은 [ActiveUserSecurityContextRepository]가 회원 상태와 대조한다. 탈퇴했거나 비밀번호가 바뀌었거나 만든 지 12시간이 지난 세션은 끝난다.
  * - 로그아웃: `POST /api/{version}/auth/logout`. 세션을 무효화하고 SESSION·CSRF 토큰 쿠키를 지운 뒤 204로 답한다. 세션이 이미 끝났어도 같다.
  * - 소셜 로그인: `oauth2Login`. 콜백은 1회용 코드만 발급하고, 세션은 `POST /api/{version}/auth/oauth/token`이 만든다([club.happycupcake.commerce.auth.oauth]).
  * - 인증 실패는 401, CSRF 실패는 403 `application/problem+json`으로 응답한다. `oauth2Login`이 만드는 로그인 페이지 진입점 대신 401을 쓴다.
@@ -88,6 +94,9 @@ class SecurityConfig {
                 .csrfTokenRepository(csrfTokenRepository)
                 .ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/login/oauth2/code/*"))
         }
+
+        // 로그아웃 필터도 세션의 회원을 확인하는데, 기본 ExceptionTranslationFilter보다 앞에 있어 그 실패가 Tomcat까지 나간다. 같은 필터를 앞에도 둔다.
+        http.addFilterBefore(ExceptionTranslationFilter(problemAuthenticationEntryPoint, NullRequestCache()), LogoutFilter::class.java)
 
         // 소셜 로그인(BACKEND_GUIDE "소셜 로그인"). 경로는 기본값(/oauth2/authorization/{id}, /login/oauth2/code/{id})이다.
         // 콜백은 로그인 세션을 만들지 않고 1회용 코드만 발급한다. 그래서 인증 결과를 세션에 저장하지 않고, 세션 id와 CSRF 토큰도 바꾸지 않는다.
@@ -140,6 +149,7 @@ class SecurityConfig {
                 authorize(HttpMethod.GET, "/actuator/health/**", permitAll)
                 authorize(HttpMethod.GET, "/docs", permitAll)
                 authorize(HttpMethod.GET, "/docs/**", permitAll)
+                authorize(HttpMethod.POST, "/api/*/auth/signup/email", permitAll)
                 authorize(HttpMethod.POST, "/api/*/auth/signup", permitAll)
                 authorize(HttpMethod.POST, "/api/*/auth/login", permitAll)
                 authorize(HttpMethod.POST, "/api/*/auth/oauth/token", permitAll)
@@ -172,8 +182,8 @@ class SecurityConfig {
         )
 
     @Bean
-    fun securityContextRepository(userRepository: UserRepository): SecurityContextRepository =
-        ActiveUserSecurityContextRepository(HttpSessionSecurityContextRepository(), userRepository)
+    fun securityContextRepository(userRepository: UserRepository, clock: Clock): SecurityContextRepository =
+        ActiveUserSecurityContextRepository(HttpSessionSecurityContextRepository(), userRepository, clock)
 
     @Bean
     fun passwordEncoder(): PasswordEncoder = BCryptPasswordEncoder()
@@ -185,4 +195,8 @@ class SecurityConfig {
         provider.setPasswordEncoder(passwordEncoder)
         return ProviderManager(provider)
     }
+
+    /** 가입 확인 메일([club.happycupcake.commerce.auth.service.SignupEmails])의 토큰. PostgreSQL의 `one_time_tokens`에 둔다. */
+    @Bean
+    fun oneTimeTokenService(jdbc: JdbcOperations, clock: Clock): OneTimeTokenService = JdbcOneTimeTokenService(jdbc).apply { setClock(clock) }
 }

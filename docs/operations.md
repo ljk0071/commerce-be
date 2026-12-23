@@ -35,6 +35,19 @@ CI는 서버에 접속하지 않는다. 웹훅은 "확인하라"는 신호일 �
 
 Spring 쪽은 graceful shutdown(20초)과 readiness·liveness probe를 켰다. compose는 컨테이너를 멈출 때 30초를 기다린다. readiness는 PostgreSQL과 Redis에 닿는지도 본다. liveness는 보지 않는다. 앱을 다시 띄워도 DB가 낫지 않아서다. `/actuator/health`는 로그인 없이 상태(UP/DOWN)만 보여 준다.
 
+## 가입 확인 메일
+
+이메일로 가입하려면 메일을 보낼 수 있어야 한다. 아래 값이 없으면 가입 메일 요청이 500이고, 로그인과 소셜 로그인은 그대로 된다. 기본값은 Resend의 SMTP다.
+
+| 환경 변수 | 값 |
+|------|------|
+| `MAIL_PASSWORD` | Resend API 키. 비밀값이므로 Vault에 둔다 |
+| `SIGNUP_URL` | 가입 화면 주소. 메일의 링크가 `{SIGNUP_URL}?token=...`이 된다. 기본값은 `http://localhost:3000/signup`이라 운영에서는 꼭 정한다 |
+| `MAIL_FROM` | 보내는 주소. 기본 `no-reply@cheotmadi.app`. 이 도메인을 Resend에 등록하고 SPF·DKIM 레코드를 넣어야 한다 |
+| `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME` | 다른 SMTP를 쓸 때만 바꾼다. STARTTLS가 되는 서버여야 한다 |
+
+로컬은 compose의 Mailpit이 메일을 받는다. http://localhost:8025 에서 본다.
+
 ## jcmd로 진단
 
 앱 컨테이너의 프로세스 공간에 JDK 컨테이너를 붙인다. 앱과 같은 사용자(10001)여야 붙는다.
