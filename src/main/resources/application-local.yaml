@@ -49,3 +49,8 @@ management:
   tracing:
     sampling:
       probability: 1.0
+
+# 메일의 링크가 여는 프론트엔드. 기본값은 운영 주소라 로컬에서만 바꾼다.
+commerce:
+  account-mail:
+    frontend-url: ${FRONTEND_URL:http://localhost:3000}

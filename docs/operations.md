@@ -42,7 +42,7 @@ Spring 쪽은 graceful shutdown(20초)과 readiness·liveness probe를 켰다. c
 | 환경 변수 | 값 |
 |------|------|
 | `MAIL_PASSWORD` | Resend API 키. 비밀값이므로 Vault에 둔다 |
-| `FRONTEND_URL` | 프론트엔드의 origin(끝에 `/` 없이). 메일의 링크가 `{FRONTEND_URL}/signup?token=...`, `{FRONTEND_URL}/password-reset?token=...`이 된다. 기본값은 `http://localhost:3000`이라 운영에서는 꼭 정한다 |
+| `FRONTEND_URL` | 프론트엔드의 origin(끝에 `/` 없이). 메일의 링크가 `{FRONTEND_URL}/signup?token=...`, `{FRONTEND_URL}/password-reset?token=...`이 된다. 기본값은 운영 주소 `https://commerce.cheotmadi.app`이고, `local` 프로필에서만 `http://localhost:3000`이다 |
 | `MAIL_FROM` | 보내는 주소. 기본 `no-reply@cheotmadi.app`. 이 도메인을 Resend에 등록하고 SPF·DKIM 레코드를 넣어야 한다 |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME` | 다른 SMTP를 쓸 때만 바꾼다. STARTTLS가 되는 서버여야 한다 |
 

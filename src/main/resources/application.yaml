@@ -199,7 +199,7 @@ commerce:
   # 가입 확인과 비밀번호 재설정 메일의 보내는 주소와, 링크가 여는 프론트엔드의 origin. 링크를 요청 헤더(X-Forwarded-Host)로 만들면 공격자가 자기 주소가 든 메일을 보내게 할 수 있어 설정으로만 정한다.
   account-mail:
     from: ${MAIL_FROM:no-reply@cheotmadi.app}
-    frontend-url: ${FRONTEND_URL:http://localhost:3000}
+    frontend-url: ${FRONTEND_URL:https://commerce.cheotmadi.app}
   oauth:
     apple:
       team-id: ${APPLE_TEAM_ID:}
