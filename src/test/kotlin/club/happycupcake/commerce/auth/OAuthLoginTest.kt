@@ -204,8 +204,10 @@ class OAuthLoginTest(
     }
 
     @Test
-    fun `네이버 사용자 정보에 response나 id가 없으면 OAUTH_FAILED이고 회원을 만들지 않는다`() {
-        for (subject in listOf(FakeOAuthProvider.NAVER_NO_RESPONSE, FakeOAuthProvider.NAVER_NO_ID)) {
+    fun `네이버 사용자 정보 요청이 실패하거나 본문, response, id가 없으면 OAUTH_FAILED이고 회원을 만들지 않는다`() {
+        val subjects =
+            listOf(FakeOAuthProvider.NAVER_SERVER_ERROR, FakeOAuthProvider.NAVER_EMPTY_BODY, FakeOAuthProvider.NAVER_NO_RESPONSE, FakeOAuthProvider.NAVER_NO_ID)
+        for (subject in subjects) {
             val started = flow.start("naver")
             val code = "code-${UUID.randomUUID()}"
             provider.grant("naver", code, Profile(subject, "naver-${UUID.randomUUID()}@example.com", "네이버"), started.nonce)

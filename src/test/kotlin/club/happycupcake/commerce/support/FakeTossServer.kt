@@ -14,6 +14,7 @@ import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.test.context.DynamicPropertyRegistrar
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.module.kotlin.readValue
 
 /**
  * 토스페이먼츠 코어 API를 흉내 내는 HTTP 서버. 네트워크를 쓰지 않고 실제 HTTP로 응답하므로 타임아웃과 5xx도 시험할 수 있다.
@@ -128,7 +129,7 @@ class FakeTossServer : DisposableBean {
 
     private fun handle(exchange: HttpExchange) {
         val path = exchange.requestURI.path
-        val body = exchange.requestBody.readAllBytes().takeIf { it.isNotEmpty() }?.let { json.readValue(it, Map::class.java) as Map<String, Any?> }.orEmpty()
+        val body = exchange.requestBody.readAllBytes().takeIf { it.isNotEmpty() }?.let { json.readValue<Map<String, Any?>>(it) }.orEmpty()
         val authorization = exchange.requestHeaders.getFirst("Authorization")
         val idempotencyKey = exchange.requestHeaders.getFirst("Idempotency-Key")
         requests += Recorded(exchange.requestMethod, path, authorization, idempotencyKey, body)

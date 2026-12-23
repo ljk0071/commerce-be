@@ -47,6 +47,23 @@ spring:
         connect-timeout: 3s
         read-timeout: 10s
 
+  # 가입 확인과 비밀번호 재설정 메일(AccountEmails). 기본값은 Resend의 SMTP이고 API 키는 환경 변수로만 받는다. 키가 없으면 메일을 보낼 때 500이다.
+  mail:
+    host: ${MAIL_HOST:smtp.resend.com}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:resend}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail.smtp:
+        auth: true
+        starttls:
+          enable: true
+          required: true
+        # 기본값은 무한이라 메일 서버가 멈추면 가입 요청도 멈춘다.
+        connectiontimeout: 3000
+        timeout: 5000
+        writetimeout: 5000
+
   data:
     web:
       pageable:
@@ -146,8 +163,43 @@ server:
         same-site: lax
         path: /
 
+# 횟수 제한(RateLimitConfig). `@RateLimiting`을 붙인 메서드를 부르기 전에 센다. 넘으면 RateLimitException이 나고 429와 Retry-After로 답한다.
+bucket4j:
+  methods:
+    # 로그인(AuthController.login). 같은 이메일로 10번까지 이어서 시도할 수 있고, 1분에 1번씩 다시 생긴다. 넘으면 비밀번호를 확인하지 않는다. 성공한 로그인도 센다.
+    # 회원 조회가 이메일을 소문자로 바꾸므로 여기서도 바꾼다. 이메일을 Redis에 남기지 않고 키 길이도 고정하려고 해시한다.
+    - name: login
+      cache-name: login
+      rate-limit:
+        cache-key: 'T(org.springframework.util.DigestUtils).md5DigestAsHex(#body.email.toLowerCase().getBytes())'
+        bandwidths:
+          - capacity: 10
+            time: 10
+            unit: minutes
+    # 가입 확인 메일과 비밀번호 재설정 메일(AccountEmails의 @RateLimiting). 남의 메일함을 채우지 못하게 각각 같은 이메일로 3번까지 이어서 보내고, 200초에 1번씩 다시 생긴다.
+    - name: signup-email
+      cache-name: signup-email
+      rate-limit:
+        cache-key: 'T(org.springframework.util.DigestUtils).md5DigestAsHex(#email.toLowerCase().getBytes())'
+        bandwidths:
+          - capacity: 3
+            time: 10
+            unit: minutes
+    - name: password-reset-email
+      cache-name: password-reset-email
+      rate-limit:
+        cache-key: 'T(org.springframework.util.DigestUtils).md5DigestAsHex(#email.toLowerCase().getBytes())'
+        bandwidths:
+          - capacity: 3
+            time: 10
+            unit: minutes
+
 # Apple client_secret(ES256 JWT)을 만들 키. .p8 파일 내용은 환경 변수로만 받는다.
 commerce:
+  # 가입 확인과 비밀번호 재설정 메일의 보내는 주소와, 링크가 여는 프론트엔드의 origin. 링크를 요청 헤더(X-Forwarded-Host)로 만들면 공격자가 자기 주소가 든 메일을 보내게 할 수 있어 설정으로만 정한다.
+  account-mail:
+    from: ${MAIL_FROM:no-reply@cheotmadi.app}
+    frontend-url: ${FRONTEND_URL:https://commerce.cheotmadi.app}
   oauth:
     apple:
       team-id: ${APPLE_TEAM_ID:}
@@ -172,6 +224,10 @@ management:
         include: health
   # /actuator/health/readiness answers 200 only once the app takes traffic and reaches PostgreSQL and Redis; the server's
   # deploy.sh waits for it. Liveness leaves them out: restarting the app does not bring a database back.
+  # 메일 서버가 멈춰도 앱은 정상이다. 켜 두면 상태를 볼 때마다 SMTP에 접속한다.
+  health:
+    mail:
+      enabled: false
   endpoint:
     health:
       group:

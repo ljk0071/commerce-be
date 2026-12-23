@@ -1,9 +1,14 @@
 package club.happycupcake.commerce.auth
 
 import club.happycupcake.commerce.auth.controller.dto.request.LoginRequest
+import club.happycupcake.commerce.auth.controller.dto.request.PasswordResetEmailRequest
+import club.happycupcake.commerce.auth.controller.dto.request.PasswordResetRequest
+import club.happycupcake.commerce.auth.controller.dto.request.SignupEmailRequest
 import club.happycupcake.commerce.auth.controller.dto.request.SignupRequest
 import club.happycupcake.commerce.auth.domain.User
 import club.happycupcake.commerce.auth.domain.UserRepository
+import club.happycupcake.commerce.auth.service.AccountEmails
+import club.happycupcake.commerce.auth.service.EmailTokenPurpose
 import club.happycupcake.commerce.docs.ApiDocs.document
 import club.happycupcake.commerce.docs.ApiDocs.idField
 import club.happycupcake.commerce.docs.ApiDocs.problemFields
@@ -12,6 +17,7 @@ import club.happycupcake.commerce.docs.ApiDocs.xsrfHeader
 import club.happycupcake.commerce.docs.ApiDocsTest
 import com.epages.restdocs.apispec.ConstrainedFields
 import com.epages.restdocs.apispec.ResourceSnippetParameters
+import com.epages.restdocs.apispec.ResourceSnippetParametersBuilder
 import com.epages.restdocs.apispec.Schema.Companion.schema
 import jakarta.servlet.http.Cookie
 import java.time.Instant
@@ -34,18 +40,75 @@ class AuthApiDocsTest(
     @Autowired private val mvc: MockMvcTester,
     @Autowired private val userRepository: UserRepository,
     @Autowired private val passwordEncoder: PasswordEncoder,
+    @Autowired private val accountEmails: AccountEmails,
 ) {
 
     @Test
+    fun requestSignupEmail() {
+        val result = post("/api/v1/auth/signup/email", """{"email":"${newEmail()}"}""")
+
+        assertThat(result).hasStatus(HttpStatus.ACCEPTED).apply(document("requestSignupEmail", signupEmail().build()))
+    }
+
+    @Test
+    fun `requestSignupEmail - 너무 많은 요청`() {
+        val email = newEmail()
+        repeat(3) { post("/api/v1/auth/signup/email", """{"email":"$email"}""") }
+
+        val result = post("/api/v1/auth/signup/email", """{"email":"$email"}""")
+
+        assertThat(result).hasStatus(HttpStatus.TOO_MANY_REQUESTS).apply(document("requestSignupEmail-too-many", signupEmailProblem()))
+    }
+
+    @Test
+    fun requestPasswordResetEmail() {
+        val result = post("/api/v1/auth/password-reset/email", """{"email":"${newEmail()}"}""")
+
+        assertThat(result).hasStatus(HttpStatus.ACCEPTED).apply(document("requestPasswordResetEmail", passwordResetEmail().build()))
+    }
+
+    @Test
+    fun `requestPasswordResetEmail - 너무 많은 요청`() {
+        val email = newEmail()
+        repeat(3) { post("/api/v1/auth/password-reset/email", """{"email":"$email"}""") }
+
+        val result = post("/api/v1/auth/password-reset/email", """{"email":"$email"}""")
+
+        assertThat(result).hasStatus(HttpStatus.TOO_MANY_REQUESTS).apply(
+            document("requestPasswordResetEmail-too-many", passwordResetEmail().responseSchema(schema("Problem")).responseFields(*problemFields()).build()),
+        )
+    }
+
+    @Test
+    fun resetPassword() {
+        val email = newEmail()
+        saveMember(email)
+        val token = accountEmails.issue(EmailTokenPurpose.PASSWORD_RESET, email)
+
+        val result = post("/api/v1/auth/password-reset", """{"token":"$token","password":"new-password123"}""")
+
+        assertThat(result).hasStatus(HttpStatus.NO_CONTENT).apply(document("resetPassword", passwordReset().build()))
+    }
+
+    @Test
+    fun `resetPassword - 쓸 수 없는 토큰`() {
+        val result = post("/api/v1/auth/password-reset", """{"token":"${UUID.randomUUID()}","password":"new-password123"}""")
+
+        assertThat(result).hasStatus(HttpStatus.BAD_REQUEST).apply(
+            document("resetPassword-token-invalid", passwordReset().responseSchema(schema("Problem")).responseFields(*problemFields()).build()),
+        )
+    }
+
+    @Test
     fun signup() {
-        val result = post("/api/v1/auth/signup", """{"email":"${newEmail()}","password":"password123","name":"홍길동"}""")
+        val result = post("/api/v1/auth/signup", """{"token":"${signupToken()}","password":"password123","name":"홍길동"}""")
 
         assertThat(result).hasStatus(HttpStatus.CREATED).apply(document("signup", signup(HttpStatus.CREATED, *authResponseFields())))
     }
 
     @Test
     fun `signup - 입력 오류`() {
-        val result = post("/api/v1/auth/signup", """{"email":"not-an-email","password":"short","name":""}""")
+        val result = post("/api/v1/auth/signup", """{"token":"${signupToken()}","password":"short","name":""}""")
 
         assertThat(result).hasStatus(HttpStatus.BAD_REQUEST).apply(document("signup-invalid", signup(HttpStatus.BAD_REQUEST, *validationProblemFields())))
     }
@@ -55,7 +118,7 @@ class AuthApiDocsTest(
         val email = newEmail()
         saveMember(email)
 
-        val result = post("/api/v1/auth/signup", """{"email":"$email","password":"password123","name":"홍길동"}""")
+        val result = post("/api/v1/auth/signup", """{"token":"${signupToken(email)}","password":"password123","name":"홍길동"}""")
 
         assertThat(result).hasStatus(HttpStatus.CONFLICT).apply(document("signup-email-taken", signup(HttpStatus.CONFLICT, *problemFields())))
     }
@@ -64,7 +127,7 @@ class AuthApiDocsTest(
     fun `signup - CSRF 토큰 불일치`() {
         val result = mvc.post().uri("/api/v1/auth/signup")
             .contentType(MediaType.APPLICATION_JSON)
-            .content("""{"email":"${newEmail()}","password":"password123","name":"홍길동"}""")
+            .content("""{"token":"${signupToken()}","password":"password123","name":"홍길동"}""")
             .header("X-XSRF-TOKEN", "token-without-cookie")
             .exchange()
 
@@ -135,11 +198,11 @@ class AuthApiDocsTest(
         return ResourceSnippetParameters.builder()
             .tag(TAG)
             .summary("회원가입")
-            .description("가입하고 바로 로그인한다. 응답의 `Set-Cookie`로 `SESSION`과 새 `XSRF-TOKEN`이 온다. 이메일은 소문자로 저장한다.")
+            .description("확인 메일의 token으로 가입하고 바로 로그인한다. 응답의 `Set-Cookie`로 `SESSION`과 새 `XSRF-TOKEN`이 온다. 회원의 이메일은 메일을 받은 주소(소문자)다.")
             .requestHeaders(xsrfHeader())
             .requestSchema(schema("SignupRequest"))
             .requestFields(
-                fields.withPath("email").type(JsonFieldType.STRING).description("이메일. 이미 가입한 이메일이면 409 `EMAIL_TAKEN`"),
+                fields.withPath("token").type(JsonFieldType.STRING).description("확인 메일 링크의 token. 이미 썼거나 10분이 지났으면 400 `SIGNUP_TOKEN_INVALID`"),
                 fields.withPath("password").type(JsonFieldType.STRING).description("비밀번호"),
                 fields.withPath("name").type(JsonFieldType.STRING).description("이름"),
             )
@@ -147,6 +210,48 @@ class AuthApiDocsTest(
             .responseFields(*responseFields)
             .build()
     }
+
+    private fun signupEmail(): ResourceSnippetParametersBuilder =
+        ResourceSnippetParameters.builder()
+            .tag(TAG)
+            .summary("가입 확인 메일 보내기")
+            .description("가입하려는 이메일로 `{프론트엔드 origin}/signup?token=...` 링크를 보낸다. 회원은 아직 만들지 않는다. 메일을 다시 받으려면 다시 부른다. 이미 가입한 이메일이어도 똑같이 202로 답하고, 그 사실은 메일로만 알린다.")
+            .requestHeaders(xsrfHeader())
+            .requestSchema(schema("SignupEmailRequest"))
+            .requestFields(
+                ConstrainedFields(SignupEmailRequest::class.java).withPath("email").type(JsonFieldType.STRING)
+                    .description("이메일. 같은 이메일로 너무 많이 요청하면 429 `TOO_MANY_REQUESTS`"),
+            )
+
+    private fun passwordResetEmail(): ResourceSnippetParametersBuilder =
+        ResourceSnippetParameters.builder()
+            .tag(TAG)
+            .summary("비밀번호 재설정 메일 보내기")
+            .description("이메일로 `{프론트엔드 origin}/password-reset?token=...` 링크를 보낸다. 가입하지 않은 이메일이나 소셜 로그인으로만 가입한 이메일이어도 똑같이 202로 답하고, 그 사실은 메일로만 알린다.")
+            .requestHeaders(xsrfHeader())
+            .requestSchema(schema("PasswordResetEmailRequest"))
+            .requestFields(
+                ConstrainedFields(PasswordResetEmailRequest::class.java).withPath("email").type(JsonFieldType.STRING)
+                    .description("이메일. 같은 이메일로 너무 많이 요청하면 429 `TOO_MANY_REQUESTS`"),
+            )
+
+    private fun passwordReset(): ResourceSnippetParametersBuilder {
+        val fields = ConstrainedFields(PasswordResetRequest::class.java)
+        return ResourceSnippetParameters.builder()
+            .tag(TAG)
+            .summary("비밀번호 재설정")
+            .description("재설정 메일의 token으로 비밀번호를 바꾼다. 그 회원의 로그인된 세션은 모두 끝난다. 로그인시키지 않으므로 새 비밀번호로 로그인한다.")
+            .requestHeaders(xsrfHeader())
+            .requestSchema(schema("PasswordResetRequest"))
+            .requestFields(
+                fields.withPath("token").type(JsonFieldType.STRING)
+                    .description("재설정 메일 링크의 token. 이미 썼거나 10분이 지났으면 400 `PASSWORD_RESET_TOKEN_INVALID`"),
+                fields.withPath("password").type(JsonFieldType.STRING).description("새 비밀번호"),
+            )
+    }
+
+    private fun signupEmailProblem(): ResourceSnippetParameters =
+        signupEmail().responseSchema(schema("Problem")).responseFields(*problemFields()).build()
 
     private fun login(vararg responseFields: FieldDescriptor): ResourceSnippetParameters {
         val fields = ConstrainedFields(LoginRequest::class.java)
@@ -187,6 +292,10 @@ class AuthApiDocsTest(
         )
 
     private fun newEmail() = "member-${UUID.randomUUID()}@example.com"
+
+    /** 메일로 보내는 것과 같은 토큰 */
+    private fun signupToken(email: String = newEmail()): String =
+        accountEmails.issue(EmailTokenPurpose.SIGNUP, email)
 
     private fun saveMember(email: String): User =
         userRepository.saveAndFlush(

@@ -85,7 +85,12 @@ class FakeOAuthProvider : DisposableBean {
             }
             path == "/v1/nid/me" -> userInfo(exchange, mapOf("resultcode" to "024", "message" to "Authentication failed"))?.let { (_, p) ->
                 val response = mapOf("id" to p.subject.takeIf { it != NAVER_NO_ID }, "email" to p.email, "name" to p.name)
-                respond(exchange, 200, mapOf("resultcode" to "00", "message" to "success") + if (p.subject == NAVER_NO_RESPONSE) emptyMap() else mapOf("response" to response))
+                when (p.subject) {
+                    NAVER_SERVER_ERROR -> respond(exchange, 500, mapOf("errorCode" to "SE99", "errorMessage" to "System error"))
+                    NAVER_EMPTY_BODY -> exchange.sendResponseHeaders(200, -1)
+                    else ->
+                        respond(exchange, 200, mapOf("resultcode" to "00", "message" to "success") + if (p.subject == NAVER_NO_RESPONSE) emptyMap() else mapOf("response" to response))
+                }
             }
             else -> respond(exchange, 404, mapOf("error" to "not_found"))
         }
@@ -170,6 +175,12 @@ class FakeOAuthProvider : DisposableBean {
 
         /** 이 subject의 네이버 사용자 정보에는 `response.id`가 없다. */
         const val NAVER_NO_ID = "naver-no-id"
+
+        /** 이 subject의 네이버 사용자 정보 요청은 500이다. */
+        const val NAVER_SERVER_ERROR = "naver-server-error"
+
+        /** 이 subject의 네이버 사용자 정보는 본문 없는 200이다. */
+        const val NAVER_EMPTY_BODY = "naver-empty-body"
         const val APPLE_CLIENT_ID = "club.happycupcake.commerce.web"
         const val APPLE_TEAM_ID = "TEAM123456"
         const val APPLE_KEY_ID = "KEY1234567"

@@ -36,9 +36,9 @@ class SocialAccounts(
     /** 같은 계정으로 처음 로그인하는 요청 두 개가 겹쳐 유일 제약에 걸리면, 먼저 만든 쪽을 다시 찾는다. */
     fun findOrCreate(profile: SocialProfile): Result =
         try {
-            transaction.execute { attempt(profile) }!!
+            transaction.execute { attempt(profile) }
         } catch (ex: DataIntegrityViolationException) {
-            transaction.execute { linkedUser(profile)?.let(Result::SignedIn) ?: Result.EmailTaken }!!
+            transaction.execute { linkedUser(profile)?.let(Result::SignedIn) ?: Result.EmailTaken }
         }
 
     private fun attempt(profile: SocialProfile): Result {

@@ -1,6 +1,9 @@
 package club.happycupcake.commerce.common.error
 
+import club.happycupcake.commerce.common.controller.dto.response.ErrorCode
 import club.happycupcake.commerce.common.controller.dto.response.FieldError
+import com.giffing.bucket4j.spring.boot.starter.context.RateLimitException
+import java.time.Duration
 import org.slf4j.LoggerFactory
 import org.springframework.beans.TypeMismatchException
 import org.springframework.http.HttpHeaders
@@ -162,6 +165,13 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         log.info("낙관적 잠금 실패: {}", ex.message)
         return ResponseEntity.status(HttpStatus.CONFLICT).body(ProblemDetails.conflict())
     }
+
+    /** `@RateLimiting`을 붙인 메서드를 너무 많이 불렀다. */
+    @ExceptionHandler(RateLimitException::class)
+    fun handleRateLimit(ex: RateLimitException): ResponseEntity<ProblemDetail> =
+        ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+            .header(HttpHeaders.RETRY_AFTER, (Duration.ofNanos(ex.retryAfterNanoSeconds).toSeconds() + 1).toString())
+            .body(ProblemDetails.of(HttpStatus.TOO_MANY_REQUESTS, ErrorCode.TOO_MANY_REQUESTS, "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요."))
 
     @ExceptionHandler(Exception::class)
     fun handleUnexpected(ex: Exception): ResponseEntity<ProblemDetail> {

@@ -69,7 +69,7 @@ class OrderService(
      * 어느 단계든 실패하면 롤백해 키 행까지 남지 않는다. 주문이 몰리면 트랜잭션을 열기 전에 차례를 기다린다([OrderAdmission]).
      */
     fun createOrder(userId: UUID, idempotencyKey: UUID, request: CreateOrderRequest): Created =
-        admission.enter { transaction.execute { create(userId, idempotencyKey, request) }!! }
+        admission.enter { transaction.execute { create(userId, idempotencyKey, request) } }
 
     private fun create(userId: UUID, idempotencyKey: UUID, request: CreateOrderRequest): Created {
         val requestHash = idempotencyRecords.hash(request)

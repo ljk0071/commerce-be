@@ -3,6 +3,18 @@ spring:
   flyway:
     locations: classpath:db/migration,classpath:db/seed
 
+  # compose의 Mailpit. 보낸 메일은 http://localhost:8025 에서 본다.
+  mail:
+    host: localhost
+    port: ${MAILPIT_SMTP_PORT:1025}
+    username: ''
+    properties:
+      mail.smtp:
+        auth: false
+        starttls:
+          enable: false
+          required: false
+
   docker:
     compose:
       lifecycle-management: start-only
@@ -37,3 +49,8 @@ management:
   tracing:
     sampling:
       probability: 1.0
+
+# 메일의 링크가 여는 프론트엔드. 기본값은 운영 주소라 로컬에서만 바꾼다.
+commerce:
+  account-mail:
+    frontend-url: ${FRONTEND_URL:http://localhost:3000}

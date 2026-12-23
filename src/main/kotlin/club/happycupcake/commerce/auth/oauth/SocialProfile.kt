@@ -28,7 +28,7 @@ class SocialProfiles(private val jsonMapper: JsonMapper) {
 
     fun from(authentication: OAuth2AuthenticationToken, request: HttpServletRequest): SocialProfile? {
         val provider = OAuthProvider.entries.firstOrNull { it.value == authentication.authorizedClientRegistrationId } ?: return null
-        val user = authentication.principal!!
+        val user = authentication.principal
         val subject: String
         val email: String?
         val name: String?

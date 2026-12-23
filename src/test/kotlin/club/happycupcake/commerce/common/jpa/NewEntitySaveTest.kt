@@ -82,7 +82,7 @@ class NewEntitySaveTest(
             transactionTemplate.execute {
                 val cart = cartRepository.save(Cart(user.id))
                 cartItemRepository.save(CartItem(cartId = cart.id, productId = product.id, quantity = 1)).id
-            }!!
+            }
 
         transactionTemplate.executeWithoutResult {
             val loaded = cartItemRepository.findById(itemId).orElseThrow()

@@ -6,7 +6,7 @@ SRC = os.path.join(ROOT, "src", "main", "kotlin", "club", "happycupcake", "comme
 BASE_PKG = "club.happycupcake.commerce"
 
 domain_map = {
-    "SignupRequest":"auth","LoginRequest":"auth","OAuthTokenRequest":"auth",
+    "SignupEmailRequest":"auth","PasswordResetEmailRequest":"auth","PasswordResetRequest":"auth","SignupRequest":"auth","LoginRequest":"auth","OAuthTokenRequest":"auth",
     "AuthResponse":"auth","UserResponse":"auth","OAuthProvider":"auth","OAuthErrorCode":"auth",
     "CategoryResponse":"catalog","ProductSummaryResponse":"catalog","ProductDetailResponse":"catalog",
     "ProductSort":"catalog","StockStatus":"catalog",

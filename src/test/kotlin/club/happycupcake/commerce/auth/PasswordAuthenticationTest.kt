@@ -14,6 +14,8 @@ import org.springframework.context.annotation.Import
 import org.springframework.security.authentication.AuthenticationManager
 import org.springframework.security.authentication.BadCredentialsException
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+import org.springframework.security.core.userdetails.UserDetailsService
+import org.springframework.security.core.userdetails.UsernameNotFoundException
 import org.springframework.security.crypto.password.PasswordEncoder
 
 @SpringBootTest
@@ -22,6 +24,7 @@ class PasswordAuthenticationTest(
     @Autowired private val authenticationManager: AuthenticationManager,
     @Autowired private val userRepository: UserRepository,
     @Autowired private val passwordEncoder: PasswordEncoder,
+    @Autowired private val userDetailsService: UserDetailsService,
 ) {
 
     private fun memberWithPassword(email: String, name: String): User =
@@ -55,5 +58,17 @@ class PasswordAuthenticationTest(
             assertThatThrownBy { authenticationManager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(email, password)) }
                 .isInstanceOf(BadCredentialsException::class.java)
         }
+    }
+
+    /** Spring Security는 회원을 찾지 못했을 때([UsernameNotFoundException])만 해시를 한 번 계산해 응답 시간을 맞춘다. 비밀번호가 없는 회원도 그래야 한다. */
+    @Test
+    fun `소셜 로그인으로만 가입한 회원은 없는 이메일과 똑같이 처리해 응답 시간으로 구별되지 않는다`() {
+        userRepository.save(User("social-only@example.com", "소셜"))
+
+        assertThatThrownBy { userDetailsService.loadUserByUsername("social-only@example.com") }
+            .isInstanceOf(UsernameNotFoundException::class.java)
+        assertThatThrownBy {
+            authenticationManager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated("social-only@example.com", "password1234"))
+        }.isInstanceOf(BadCredentialsException::class.java)
     }
 }
