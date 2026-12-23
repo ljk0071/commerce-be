@@ -176,6 +176,16 @@ bucket4j:
           - capacity: 10
             time: 10
             unit: minutes
+    # 메일을 보내는 두 API(AuthController)의 IP별 제한. 이메일을 바꿔 가며 계속 보내지 못하게 각각 같은 IP로 10번까지 이어서 받고, 6분에 1번씩 다시 생긴다.
+    # IP는 프론트엔드가 X-Forwarded-For로 보낸 접속자 주소다(server.request.header.forwarded). 로컬과 테스트는 모두 같은 IP라 application-local.yaml에서 늘린다.
+    - name: mail-per-ip
+      cache-name: mail-per-ip
+      rate-limit:
+        cache-key: 'T(club.happycupcake.commerce.config.ClientNetwork).of(#request.remoteAddr)'
+        bandwidths:
+          - capacity: ${commerce.account-mail.hourly-limit-per-ip:10}
+            time: 1
+            unit: hours
     # 가입 확인 메일과 비밀번호 재설정 메일(AccountEmails의 @RateLimiting). 남의 메일함을 채우지 못하게 각각 같은 이메일로 3번까지 이어서 보내고, 200초에 1번씩 다시 생긴다.
     - name: signup-email
       cache-name: signup-email

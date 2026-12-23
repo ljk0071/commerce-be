@@ -1,6 +1,9 @@
 package club.happycupcake.commerce.auth
 
 object AuthConstraints {
+    object EmailTokenRequest {
+        const val TOKEN_MAX_LENGTH = 100
+    }
     object LoginRequest {
         const val EMAIL_MIN_LENGTH = 1
     }

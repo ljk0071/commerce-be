@@ -107,6 +107,46 @@ class AuthApiTest(
     }
 
     @Test
+    fun `메일의 토큰이 어느 이메일로 간 것인지 알려 주고, 토큰은 그대로 쓸 수 있다`() {
+        val email = newEmail()
+        val token = signupToken(email.uppercase())
+        repeat(2) {
+            val read = post("/api/v1/auth/signup/token", """{"token":"$token"}""", xsrfToken())
+            assertThat(read).hasStatus(HttpStatus.OK)
+            assertThat(read).bodyJson().extractingPath("$.email").isEqualTo(email)
+        }
+        assertThat(post("/api/v1/auth/signup", """{"token":"$token","password":"password123","name":"홍길동"}""", xsrfToken()))
+            .hasStatus(HttpStatus.CREATED)
+
+        val reset = resetToken(email)
+        val read = post("/api/v1/auth/password-reset/token", """{"token":"$reset"}""", xsrfToken())
+        assertThat(read).hasStatus(HttpStatus.OK)
+        assertThat(read).bodyJson().extractingPath("$.email").isEqualTo(email)
+        assertThat(resetPassword(reset, "new-password123")).hasStatus(HttpStatus.NO_CONTENT)
+    }
+
+    @Test
+    fun `이미 썼거나, 만료됐거나, 용도가 다르거나, 없는 토큰의 이메일은 알려 주지 않는다`() {
+        val email = newEmail()
+        val used = signupToken(email)
+        assertThat(post("/api/v1/auth/signup", """{"token":"$used","password":"password123","name":"홍길동"}""", xsrfToken()))
+            .hasStatus(HttpStatus.CREATED)
+        val expired = { purpose: EmailTokenPurpose -> accountEmails.issue(purpose, email, Duration.ofNanos(1)) }
+        val unusable =
+            mapOf(
+                "signup" to listOf(used, expired(EmailTokenPurpose.SIGNUP), resetToken(email), UUID.randomUUID().toString(), ""),
+                "password-reset" to listOf(expired(EmailTokenPurpose.PASSWORD_RESET), signupToken(email), UUID.randomUUID().toString(), ""),
+            )
+
+        for ((purpose, tokens) in unusable) for (token in tokens) {
+            val read = post("/api/v1/auth/$purpose/token", """{"token":"$token"}""", xsrfToken())
+
+            assertThat(read).hasStatus(HttpStatus.BAD_REQUEST)
+            assertThat(read).bodyJson().extractingPath("$.code").isEqualTo(if (purpose == "signup") "SIGNUP_TOKEN_INVALID" else "PASSWORD_RESET_TOKEN_INVALID")
+        }
+    }
+
+    @Test
     fun `비밀번호가 너무 길어 가입하지 못하면 토큰은 남아 다시 쓸 수 있다`() {
         val token = signupToken()
         val signup = { password: String -> post("/api/v1/auth/signup", """{"token":"$token","password":"$password","name":"홍길동"}""", xsrfToken()) }
