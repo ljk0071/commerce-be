@@ -52,6 +52,9 @@ management:
 
 # 메일의 링크가 여는 프론트엔드. 기본값은 운영 주소라 로컬에서만 바꾼다.
 commerce:
+  login:
+    # e2e와 테스트가 모두 한 IP에서 로그인한다.
+    failures-per-ip: 1000
   account-mail:
     frontend-url: ${FRONTEND_URL:http://localhost:3000}
     # e2e가 한 IP에서 가입을 많이 한다.

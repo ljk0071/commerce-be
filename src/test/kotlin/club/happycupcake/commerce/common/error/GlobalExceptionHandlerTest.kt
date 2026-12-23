@@ -65,9 +65,11 @@ class GlobalExceptionHandlerTest {
 
     @Test
     fun `Turnstile 키가 없으면 IP별 제한도 기다리게 한다`() {
-        val response = handler.handleRateLimit(RateLimitException(1, 0, "mail-per-ip", ""))
+        for (limit in listOf("mail-per-ip", "login-failures-per-ip")) {
+            val response = handler.handleRateLimit(RateLimitException(1, 0, limit, ""))
 
-        assertThat(response.body!!.properties).isEqualTo(mapOf("code" to ErrorCode.TOO_MANY_REQUESTS))
+            assertThat(response.body!!.properties).isEqualTo(mapOf("code" to ErrorCode.TOO_MANY_REQUESTS))
+        }
     }
 
     @Test
