@@ -87,6 +87,7 @@ object ApiDocs {
             fieldWithPath("code").type(JsonFieldType.STRING).description("오류 코드. 클라이언트는 이 값으로 분기한다"),
             // OpenAPI에는 같은 이름의 스키마가 하나만 남으므로 Problem을 쓰는 모든 문서가 이 선택 필드를 같이 적는다.
             fieldWithPath("tossCode").type(JsonFieldType.STRING).description("`PAYMENT_REJECTED`일 때만. 토스 오류 코드. 예 `REJECT_CARD_PAYMENT`").optional(),
+            fieldWithPath("humanCheckSiteKey").type(JsonFieldType.STRING).description("`HUMAN_CHECK_REQUIRED`일 때만. Turnstile 위젯을 그릴 공개 사이트 키").optional(),
         )
 
     /** `VALIDATION_FAILED`의 필드별 오류. */

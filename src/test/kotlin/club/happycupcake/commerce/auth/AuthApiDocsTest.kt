@@ -238,7 +238,9 @@ class AuthApiDocsTest(
             .requestSchema(schema("SignupEmailRequest"))
             .requestFields(
                 ConstrainedFields(SignupEmailRequest::class.java).withPath("email").type(JsonFieldType.STRING)
-                    .description("이메일. 같은 이메일이나 같은 IP로 너무 많이 요청하면 429 `TOO_MANY_REQUESTS`"),
+                    .description("이메일. 같은 이메일로 너무 많이 요청하면 429 `TOO_MANY_REQUESTS`, 같은 IP로 너무 많이 요청하면 429 `HUMAN_CHECK_REQUIRED`"),
+                ConstrainedFields(SignupEmailRequest::class.java).withPath("humanCheckToken").type(JsonFieldType.STRING).optional()
+                    .description("`HUMAN_CHECK_REQUIRED`를 받은 뒤 다시 보낼 때만. Turnstile 위젯이 준 토큰이고 한 번만 쓸 수 있다"),
             )
 
     private fun passwordResetEmail(): ResourceSnippetParametersBuilder =
@@ -250,7 +252,9 @@ class AuthApiDocsTest(
             .requestSchema(schema("PasswordResetEmailRequest"))
             .requestFields(
                 ConstrainedFields(PasswordResetEmailRequest::class.java).withPath("email").type(JsonFieldType.STRING)
-                    .description("이메일. 같은 이메일이나 같은 IP로 너무 많이 요청하면 429 `TOO_MANY_REQUESTS`"),
+                    .description("이메일. 같은 이메일로 너무 많이 요청하면 429 `TOO_MANY_REQUESTS`, 같은 IP로 너무 많이 요청하면 429 `HUMAN_CHECK_REQUIRED`"),
+                ConstrainedFields(PasswordResetEmailRequest::class.java).withPath("humanCheckToken").type(JsonFieldType.STRING).optional()
+                    .description("`HUMAN_CHECK_REQUIRED`를 받은 뒤 다시 보낼 때만. Turnstile 위젯이 준 토큰이고 한 번만 쓸 수 있다"),
             )
 
     private fun passwordReset(): ResourceSnippetParametersBuilder {

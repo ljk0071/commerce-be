@@ -2,6 +2,7 @@ package club.happycupcake.commerce.common.error
 
 import club.happycupcake.commerce.common.controller.dto.response.ErrorCode
 import club.happycupcake.commerce.common.controller.dto.response.FieldError
+import club.happycupcake.commerce.common.turnstile.HumanCheck
 import com.giffing.bucket4j.spring.boot.starter.context.RateLimitException
 import java.time.Duration
 import org.slf4j.LoggerFactory
@@ -41,7 +42,7 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
  * 업무 오류는 본문(code 포함)을 가진 [org.springframework.web.ErrorResponseException]으로 던진다. [ResponseEntityExceptionHandler]가 그 본문을 그대로 쓴다.
  */
 @RestControllerAdvice
-class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
+class GlobalExceptionHandler(private val humanCheck: HumanCheck) : ResponseEntityExceptionHandler() {
 
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -166,12 +167,12 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         return ResponseEntity.status(HttpStatus.CONFLICT).body(ProblemDetails.conflict())
     }
 
-    /** `@RateLimiting`을 붙인 메서드를 너무 많이 불렀다. */
+    /** `@RateLimiting`을 붙인 메서드를 너무 많이 불렀다. 메일의 IP별 제한은 사람인지 확인하면 넘을 수 있어 위젯의 키를 함께 준다. */
     @ExceptionHandler(RateLimitException::class)
     fun handleRateLimit(ex: RateLimitException): ResponseEntity<ProblemDetail> =
         ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
             .header(HttpHeaders.RETRY_AFTER, (Duration.ofNanos(ex.retryAfterNanoSeconds).toSeconds() + 1).toString())
-            .body(ProblemDetails.of(HttpStatus.TOO_MANY_REQUESTS, ErrorCode.TOO_MANY_REQUESTS, "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요."))
+            .body(ProblemDetails.tooManyRequests(humanCheck.siteKey.takeIf { ex.configurationName == "mail-per-ip" }))
 
     @ExceptionHandler(Exception::class)
     fun handleUnexpected(ex: Exception): ResponseEntity<ProblemDetail> {

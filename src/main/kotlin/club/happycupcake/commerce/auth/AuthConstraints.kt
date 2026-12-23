@@ -15,6 +15,7 @@ object AuthConstraints {
     object PasswordResetEmailRequest {
         const val EMAIL_MIN_LENGTH = 1
         const val EMAIL_MAX_LENGTH = 254
+        const val HUMAN_CHECK_TOKEN_MAX_LENGTH = 2048
     }
     object PasswordResetRequest {
         const val TOKEN_MAX_LENGTH = 100
@@ -24,6 +25,7 @@ object AuthConstraints {
     object SignupEmailRequest {
         const val EMAIL_MIN_LENGTH = 1
         const val EMAIL_MAX_LENGTH = 254
+        const val HUMAN_CHECK_TOKEN_MAX_LENGTH = 2048
     }
     object SignupRequest {
         const val TOKEN_MAX_LENGTH = 100

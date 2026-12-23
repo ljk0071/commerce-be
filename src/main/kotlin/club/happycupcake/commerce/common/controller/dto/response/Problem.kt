@@ -14,6 +14,7 @@ import jakarta.validation.Valid
  * @param detail 사용자에게 보여줄 수 있는 한국어 문장
  * @param instance
  * @param tossCode PAYMENT_REJECTED일 때 토스페이먼츠 오류 코드 (예 REJECT_CARD_PAYMENT)
+ * @param humanCheckSiteKey HUMAN_CHECK_REQUIRED일 때 Turnstile 위젯을 그릴 공개 사이트 키
  * @param errors
  */
 data class Problem(
@@ -42,6 +43,10 @@ data class Problem(
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     @get:JsonProperty("tossCode")
     val tossCode: String? = null,
+    @param:JsonProperty("humanCheckSiteKey")
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    @get:JsonProperty("humanCheckSiteKey")
+    val humanCheckSiteKey: String? = null,
     @field:Valid
     @param:JsonProperty("errors")
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
